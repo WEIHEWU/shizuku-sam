@@ -108,7 +108,7 @@ class StartWirelessAdbViewHolder(binding: HomeStartWirelessAdbBinding, root: Vie
         }
 
         if (scope == null) {
-            val port = EnvironmentUtils.getAdbTcpPort().takeIf { it > 0 } ?: 5555
+            val port = EnvironmentUtils.getLiveAdbTcpPort().takeIf { it > 0 } ?: 5555
             launchAction("127.0.0.1", port)
             return
         }
@@ -128,7 +128,7 @@ class StartWirelessAdbViewHolder(binding: HomeStartWirelessAdbBinding, root: Vie
                 return@launch
             }
 
-            val port = EnvironmentUtils.getAdbTcpPort().takeIf { it > 0 } ?: 5555
+            val port = EnvironmentUtils.getLiveAdbTcpPort().takeIf { it > 0 } ?: 5555
             launchAction("127.0.0.1", port)
         }
     }

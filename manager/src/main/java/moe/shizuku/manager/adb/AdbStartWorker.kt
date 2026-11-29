@@ -68,25 +68,27 @@ class AdbStartWorker(
 
             val cr = applicationContext.contentResolver
 
-            if (allowEnableWifi &&
-                applicationContext.checkSelfPermission(WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
-            ) {
-                runCatching {
-                    Settings.Global.putLong(cr, "adb_allowed_connection_time", 0L)
-                }
+            if (allowEnableWifi && EnvironmentUtils.canToggleAdb(applicationContext)) {
+                EnvironmentUtils.putGlobalLongSafely(applicationContext, "adb_allowed_connection_time", 0L)
             }
 
             // Fast path 1: TCP mode / 5555 loopback — works completely offline without Wi-Fi or LNP gates.
             if (ShizukuSettings.getTcpMode()) {
                 val desiredPort = ShizukuSettings.getTcpPort()
                 if (desiredPort in 1..65535) {
-                    val ep = AdbPortProber.probeOpenEndpoint(
-                        port = desiredPort,
-                        timeoutMs = 600,
-                        caller = "AdbStartWorker.tcpMode",
-                        context = applicationContext,
-                        isBackground = isBackground
-                    )
+                    val probeTimeouts = if (runAttemptCount == 0) intArrayOf(600, 1000, 1500) else intArrayOf(600)
+                    var ep: Pair<String, Int>? = null
+                    for ((idx, timeoutMs) in probeTimeouts.withIndex()) {
+                        if (idx > 0) delay(300)
+                        ep = AdbPortProber.probeOpenEndpoint(
+                            port = desiredPort,
+                            timeoutMs = timeoutMs,
+                            caller = "AdbStartWorker.tcpMode",
+                            context = applicationContext,
+                            isBackground = isBackground
+                        )
+                        if (ep != null) break
+                    }
                     if (ep != null) {
                         AdbStarter.startAdb(applicationContext, ep.first, ep.second)
                         if (!Starter.waitForBinder()) {
@@ -98,7 +100,7 @@ class AdbStartWorker(
                 }
             }
 
-            val tcpPort = EnvironmentUtils.getAdbTcpPort()
+            val tcpPort = EnvironmentUtils.getLiveAdbTcpPort()
             if (tcpPort > 0 && !ShizukuSettings.getTcpMode()) {
                 AdbStarter.stopTcp(applicationContext, tcpPort)
             }
@@ -243,10 +245,8 @@ class AdbStartWorker(
                                         if (intent.action == Intent.ACTION_USER_PRESENT) {
                                             runCatching { context.unregisterReceiver(this) }
                                             unlockReceiver = null
-                                            if (allowEnableWifi &&
-                                                applicationContext.checkSelfPermission(WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
-                                            ) {
-                                                Settings.Global.putInt(cr, "adb_wifi_enabled", 1)
+                                            if (allowEnableWifi && EnvironmentUtils.canToggleAdb(applicationContext)) {
+                                                EnvironmentUtils.putGlobalIntSafely(applicationContext, "adb_wifi_enabled", 1)
                                             }
                                         }
                                     }
@@ -277,10 +277,8 @@ class AdbStartWorker(
                             }
                         }
 
-                        if (allowEnableWifi &&
-                            applicationContext.checkSelfPermission(WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
-                        ) {
-                            Settings.Global.putInt(cr, "adb_wifi_enabled", 1)
+                        if (allowEnableWifi && EnvironmentUtils.canToggleAdb(applicationContext)) {
+                            EnvironmentUtils.putGlobalIntSafely(applicationContext, "adb_wifi_enabled", 1)
                         }
                         cr.registerContentObserver(Settings.Global.getUriFor("adb_wifi_enabled"), false, observer)
                         startDiscoveryWithTimeout()

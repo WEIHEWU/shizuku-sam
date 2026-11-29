@@ -7,6 +7,7 @@ import android.os.Build
 import android.util.Log
 import moe.shizuku.manager.AppConstants
 import moe.shizuku.manager.ShizukuSettings
+import moe.shizuku.manager.adb.AdbStarter
 import moe.shizuku.manager.maxhz.MaxHzPrefs
 import moe.shizuku.manager.maxhz.MaxHzService
 import moe.shizuku.manager.service.WatchdogAlarmReceiver
@@ -32,6 +33,11 @@ class BootCompleteReceiver : BroadcastReceiver() {
         if (action == Intent.ACTION_LOCKED_BOOT_COMPLETED) {
             Log.d(AppConstants.TAG, "LOCKED_BOOT_COMPLETED — deferring start to BOOT_COMPLETED")
             return
+        }
+
+        if (ShizukuSettings.getTcpMode()) {
+            val tcpPort = ShizukuSettings.getTcpPort().takeIf { it in 1..65535 } ?: 5555
+            AdbStarter.enableAdbTcpAsync(tcpPort)
         }
 
         val pendingResult = goAsync()

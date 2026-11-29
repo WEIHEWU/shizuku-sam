@@ -41,7 +41,7 @@ try {
 } catch (Throwable ignored) {
 }
 ext {
-    versionCode = 130851
-    versionName = "13.8.51"
+    versionCode = 130852
+    versionName = "13.8.52"
 }
 

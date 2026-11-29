@@ -2072,29 +2072,21 @@ abstract class HomeActivity : MaxHzActivity() {
             return
         }
 
-        if (checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED) {
-            runCatching {
-                Settings.Global.putInt(contentResolver, Settings.Global.ADB_ENABLED, 1)
-                Settings.Global.putLong(contentResolver, "adb_allowed_connection_time", 0L)
-            }
-        }
-
-        if (!EnvironmentUtils.isAdbEnabled(this)) {
-            WadbEnableUsbDebuggingDialogFragment().show(supportFragmentManager)
-            return
-        }
-
         proceedWirelessAdbStart()
     }
 
     private fun proceedWirelessAdbStart() {
         lifecycleScope.launch {
-            val sysPropPort = EnvironmentUtils.getAdbTcpPort()
             val discoveredPort = activeAdbPortState.intValue
             val tcpMode = ShizukuSettings.getTcpMode()
             val lastPort = ShizukuSettings.getLastPort()
 
             val activeLoopbackPort = withContext(Dispatchers.IO) {
+                if (EnvironmentUtils.canToggleAdb(this@HomeActivity)) {
+                    EnvironmentUtils.putGlobalIntSafely(this@HomeActivity, Settings.Global.ADB_ENABLED, 1)
+                    EnvironmentUtils.putGlobalLongSafely(this@HomeActivity, "adb_allowed_connection_time", 0L)
+                }
+
                 val loopbackHit = AdbPortProber.findActiveLoopbackPort(
                     context = this@HomeActivity,
                     timeoutMs = 200,
@@ -2105,20 +2097,33 @@ abstract class HomeActivity : MaxHzActivity() {
                 when {
                     loopbackHit in 1..65535 -> loopbackHit
                     discoveredPort in 1..65535 && AdbPortProber.isPortOpen(discoveredPort, 200) -> discoveredPort
+                    tcpMode && MaxHzShell.isRootAvailable() -> {
+                        val tcpTarget = ShizukuSettings.getTcpPort().takeIf { it in 1..65535 } ?: 5555
+                        if (AdbStarter.enableAdbTcp(tcpTarget)) tcpTarget else -1
+                    }
                     else -> -1
                 }
             }
 
+            val liveSysPropPort = EnvironmentUtils.getLiveAdbTcpPort()
             val livePort = when {
                 activeLoopbackPort in 1..65535 -> activeLoopbackPort
-                sysPropPort in 1..65535 -> sysPropPort
+                liveSysPropPort in 1..65535 && withContext(Dispatchers.IO) { AdbPortProber.isPortOpen(liveSysPropPort, 200) } -> liveSysPropPort
                 else -> -1
             }
 
+            val wirelessDebuggingOn = runCatching {
+                Settings.Global.getInt(contentResolver, "adb_wifi_enabled", 0) == 1
+            }.getOrDefault(false)
+            if (!EnvironmentUtils.isAdbEnabled(this@HomeActivity) && !wirelessDebuggingOn && livePort <= 0) {
+                WadbEnableUsbDebuggingDialogFragment().show(supportFragmentManager)
+                return@launch
+            }
+
             val supportsTls = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && EnvironmentUtils.isTlsSupported(this@HomeActivity)
-            if (sysPropPort > 0 && !tcpMode && activeLoopbackPort <= 0 && supportsTls) {
+            if (liveSysPropPort > 0 && !tcpMode && activeLoopbackPort <= 0 && supportsTls) {
                 withContext(Dispatchers.IO) {
-                    AdbStarter.stopTcp(this@HomeActivity, sysPropPort)
+                    AdbStarter.stopTcp(this@HomeActivity, liveSysPropPort)
                 }
                 AdbDialogFragment().show(supportFragmentManager)
             } else if (livePort > 0) {
@@ -2130,10 +2135,10 @@ abstract class HomeActivity : MaxHzActivity() {
                 startActivity(intent)
             } else if (supportsTls) {
                 AdbDialogFragment().show(supportFragmentManager)
-            } else if (!EnvironmentUtils.isTlsSupported(this@HomeActivity) && lastPort <= 0 && sysPropPort <= 0) {
+            } else if (!EnvironmentUtils.isTlsSupported(this@HomeActivity) && lastPort <= 0 && liveSysPropPort <= 0) {
                 WadbNotEnabledDialogFragment().show(supportFragmentManager)
             } else {
-                val port = sysPropPort.takeIf { it in 1..65535 }
+                val port = liveSysPropPort.takeIf { it in 1..65535 }
                     ?: lastPort.takeIf { it in 1..65535 }
                     ?: 5555
                 val intent = Intent(this@HomeActivity, StarterActivity::class.java).apply {
@@ -2334,8 +2339,8 @@ abstract class HomeActivity : MaxHzActivity() {
                 caller = "HomeActivity.checkServerStatus",
                 isBackground = true
             )
-            val isRootServerRunning = runCatching { Shizuku.pingBinder() && Shizuku.getUid() == 0 }.getOrDefault(false)
-            if (port <= 0 && isRootServerRunning && ShizukuSettings.getTcpMode()) {
+            val isAdbServerRunning = runCatching { Shizuku.pingBinder() && Shizuku.getUid() == 2000 }.getOrDefault(false)
+            if (port <= 0 && rootAvail && !isAdbServerRunning && ShizukuSettings.getTcpMode()) {
                 val tcpPort = ShizukuSettings.getTcpPort().takeIf { it in 1..65535 } ?: 5555
                 val applied = runCatching { AdbStarter.enableAdbTcp(tcpPort) }.getOrDefault(false)
                 if (applied) {

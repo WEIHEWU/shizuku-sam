@@ -18,6 +18,7 @@ import moe.shizuku.manager.ShizukuSettings.LaunchMethod
 import moe.shizuku.manager.adb.AdbStartWorker
 import moe.shizuku.manager.adb.LocalNetworkGate
 import moe.shizuku.manager.starter.Starter
+import moe.shizuku.manager.utils.EnvironmentUtils
 import moe.shizuku.manager.utils.ShizukuStateMachine
 import moe.shizuku.manager.utils.StartupCoordinator
 import moe.shizuku.manager.utils.UserHandleCompat
@@ -84,12 +85,15 @@ object ShizukuReceiverStarter {
                 onComplete?.invoke()
                 return
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                appContext.checkSelfPermission(WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && (
+                    EnvironmentUtils.canToggleAdb(appContext) ||
+                    ShizukuSettings.getTcpMode() ||
+                    EnvironmentUtils.getLiveAdbTcpPort() > 0
+                )
             ) {
                 AdbStartWorker.enqueue(appContext, allowEnableWifi = allowEnableWifi)
             } else {
-                Log.w(AppConstants.TAG, "WRITE_SECURE_SETTINGS not granted for background ADB start")
+                Log.w(AppConstants.TAG, "Missing privilege and TCP mode inactive for background ADB start")
             }
             onComplete?.invoke()
         } else {

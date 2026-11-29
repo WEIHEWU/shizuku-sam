@@ -1,13 +1,17 @@
 package moe.shizuku.manager.utils
 
+import android.Manifest.permission.WRITE_SECURE_SETTINGS
 import android.app.UiModeManager
+import android.app.admin.DevicePolicyManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.os.SystemProperties
+import android.provider.Settings
 import moe.shizuku.manager.ShizukuSettings
 import moe.shizuku.manager.adb.AdbPortProber
+import moe.shizuku.manager.admin.DhizukuAdminReceiver
 import java.io.File
 
 object EnvironmentUtils {
@@ -88,6 +92,63 @@ object EnvironmentUtils {
         return port
     }
 
+    /**
+     * Reads only the live runtime ADB TCP property (`service.adb.tcp.port`) without falling back
+     * to `persist.adb.tcp.port`, avoiding stale post-reboot false positives when adbd is not
+     * actually listening on TCP.
+     */
+    fun getLiveAdbTcpPort(): Int {
+        return SystemProperties.getInt("service.adb.tcp.port", -1)
+    }
+
+    fun canToggleAdb(context: Context): Boolean {
+        return context.checkSelfPermission(WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED ||
+            DhizukuHelper.isDeviceOwner(context) ||
+            DhizukuHelper.isProfileOwner(context)
+    }
+
+    fun putGlobalIntSafely(context: Context, key: String, value: Int): Boolean {
+        return putGlobalValueSafely(context, key, value.toString()) {
+            Settings.Global.putInt(context.contentResolver, key, value)
+        }
+    }
+
+    fun putGlobalLongSafely(context: Context, key: String, value: Long): Boolean {
+        return putGlobalValueSafely(context, key, value.toString()) {
+            Settings.Global.putLong(context.contentResolver, key, value)
+        }
+    }
+
+    private fun putGlobalValueSafely(
+        context: Context,
+        key: String,
+        valueStr: String,
+        directWrite: () -> Boolean
+    ): Boolean {
+        val wroteDirect = try {
+            directWrite()
+        } catch (_: Throwable) {
+            false
+        }
+        if (wroteDirect) return true
+
+        if (DhizukuHelper.isDeviceOwner(context) || DhizukuHelper.isProfileOwner(context)) {
+            return try {
+                val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+                val admin = DhizukuAdminReceiver.getComponentName(context)
+                if (dpm != null) {
+                    dpm.setGlobalSetting(admin, key, valueStr)
+                    true
+                } else {
+                    false
+                }
+            } catch (_: Throwable) {
+                false
+            }
+        }
+        return false
+    }
+
     fun getAdbTlsPort(): Int {
         return SystemProperties.getInt("service.adb.tls.port", -1)
     }
@@ -118,7 +179,7 @@ object EnvironmentUtils {
 
     fun isWifiRequired(context: Context? = null): Boolean {
         if (ShizukuSettings.getTcpMode()) return false
-        if (getAdbTcpPort() > 0) return false
+        if (getLiveAdbTcpPort() > 0) return false
         if (!moe.shizuku.manager.adb.LocalNetworkGate.checkOrSkip(
                 caller = "EnvironmentUtils.isWifiRequired",
                 port = 5555,

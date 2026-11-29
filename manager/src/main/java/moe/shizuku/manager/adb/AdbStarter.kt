@@ -1,19 +1,23 @@
 package moe.shizuku.manager.adb
 
-import android.Manifest.permission.WRITE_SECURE_SETTINGS
 import android.content.Context
-import android.content.pm.PackageManager
-import android.provider.Settings
+import android.os.Build
 import android.util.Log
 import android.widget.Toast
+import androidx.lifecycle.Observer
 import com.topjohnwu.superuser.Shell
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import moe.shizuku.manager.R
 import moe.shizuku.manager.ShizukuSettings
 import moe.shizuku.manager.maxhz.MaxHzShell
@@ -184,12 +188,82 @@ object AdbStarter {
                     delay(150)
                 }
 
+                val tcpMode = ShizukuSettings.getTcpMode()
+                val tcpPort = ShizukuSettings.getTcpPort().takeIf { it in 1..65535 } ?: 5555
                 var activePort = port
+                var currentFallbackHost = explicitFallbackHost
+
+                // Pre-launch TCP switch (upstream ShizukuPlus alignment, hardened for Samsung One UI 9 / Android 17):
+                // Switch adbd to persistent 127.0.0.1:$tcpPort BEFORE launching shizuku_server so adbd restart
+                // can never SIGKILL a uid 2000 server in adbd's cgroup, while allowing offline / no-Wi-Fi launches later.
+                if (tcpMode && activePort != tcpPort) {
+                    if (AdbPortProber.isPortOpen(tcpPort, 200, caller = "AdbStarter.preCheckTcp", context = context)) {
+                        log?.invoke("TCP port $tcpPort is already open on 127.0.0.1, switching directly...\n")
+                        activePort = tcpPort
+                        activeHost = "127.0.0.1"
+                        currentFallbackHost = null
+                    } else {
+                        StartupCoordinator.recordConnectTarget(activeHost, activePort, "AdbStarter.switchTcp")
+                        log?.invoke("Connecting on port $activePort...\n")
+                        val (initialClient, initialConnectedHost) = connectLoopbackThenOptionalFallback(
+                            fallbackHost = currentFallbackHost,
+                            port = activePort,
+                            key = key,
+                            log = log
+                        )
+                        initialClient.use { adbClient ->
+                            log?.invoke("Connected on $initialConnectedHost:$activePort, switching adbd to TCP port $tcpPort...\n")
+                            // Satisfy Android 17 MANAGE_DEBUGGING requirement via uid 2000 shell before restarting adbd
+                            runCatching {
+                                adbClient.command("shell:settings put global adb_enabled 1 2>/dev/null; settings put global adb_allowed_connection_time 0 2>/dev/null; true")
+                            }
+                            runCatching {
+                                adbClient.command("tcpip:$tcpPort") { log?.invoke(String(it)) }
+                            }.onFailure { err ->
+                                if (err is CancellationException) throw err
+                            }
+                        }
+
+                        var tcpOpened = false
+                        for (i in 1..10) {
+                            delay(250)
+                            if (AdbPortProber.isPortOpen(tcpPort, 250, caller = "AdbStarter.waitTcp", context = context)) {
+                                tcpOpened = true
+                                break
+                            }
+                        }
+
+                        if (!tcpOpened && runCatching { MaxHzShell.isRootAvailable() }.getOrDefault(false)) {
+                            log?.invoke("Applying Root TCP port $tcpPort fallback...\n")
+                            tcpOpened = enableAdbTcp(tcpPort)
+                        }
+
+                        if (tcpOpened || AdbPortProber.isPortOpen(tcpPort, 300, caller = "AdbStarter.verifyTcp", context = context)) {
+                            activePort = tcpPort
+                            activeHost = "127.0.0.1"
+                            currentFallbackHost = null
+                            StartupCoordinator.recordEvent("TCP_SWITCH", "port=$tcpPort open=true")
+                        } else {
+                            log?.invoke("TCP port $tcpPort not open; rediscovering wireless TLS port...\n")
+                            StartupCoordinator.recordEvent("TCP_SWITCH", "port=$tcpPort open=false fallback=tls")
+                            if (EnvironmentUtils.canToggleAdb(context)) {
+                                EnvironmentUtils.putGlobalLongSafely(context, "adb_allowed_connection_time", 0L)
+                                EnvironmentUtils.putGlobalIntSafely(context, "adb_wifi_enabled", 1)
+                            }
+                            val newTlsPort = rediscoverWirelessPort(context, timeoutMs = 6000L)
+                            if (newTlsPort in 1..65535) {
+                                activePort = newTlsPort
+                                activeHost = "127.0.0.1"
+                            }
+                        }
+                    }
+                }
+
                 StartupCoordinator.recordConnectTarget(activeHost, activePort, "AdbStarter.startAdb")
                 Log.i("AdbStarter", "Connecting to $activeHost:$activePort to launch starter")
                 log?.invoke("Connecting on port $activePort...\n")
                 val (client, connectedHost) = connectLoopbackThenOptionalFallback(
-                    fallbackHost = explicitFallbackHost,
+                    fallbackHost = currentFallbackHost,
                     port = activePort,
                     key = key,
                     log = log
@@ -198,6 +272,12 @@ object AdbStarter {
                     activeHost = connectedHost
                     log?.invoke("Successfully connected on $connectedHost:$activePort\n")
                     adbClient.runCommand("shell:${Starter.internalCommand}")
+
+                    // Non-disruptive self-privilege grant on uid 2000 session (never setprop/tcpip/restart adbd here)
+                    runCatching {
+                        val pkg = context.packageName
+                        adbClient.command("shell:cmd appops set $pkg ACCESS_RESTRICTED_SETTINGS allow 2>/dev/null; pm grant $pkg android.permission.WRITE_SECURE_SETTINGS 2>/dev/null; settings put global adb_allowed_connection_time 0 2>/dev/null; true")
+                    }
 
                     ShizukuSettings.setLastHost(activeHost)
                     ShizukuSettings.setLastPort(activePort)
@@ -222,12 +302,54 @@ object AdbStarter {
             ShizukuStateMachine.update()
             throw e
         } finally {
-            if (ShizukuSettings.getAutoDisableUsbDebugging() && context.checkSelfPermission(WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED) {
-                runCatching {
-                    Settings.Global.putInt(context.contentResolver, "adb_wifi_enabled", 0)
-                }
+            if (ShizukuSettings.getAutoDisableUsbDebugging() && EnvironmentUtils.canToggleAdb(context)) {
+                EnvironmentUtils.putGlobalIntSafely(context, "adb_wifi_enabled", 0)
             }
         }
+    }
+
+    private suspend fun rediscoverWirelessPort(context: Context, timeoutMs: Long = 6000L): Int {
+        val quickHit = AdbPortProber.findActiveLoopbackPort(
+            context = context,
+            timeoutMs = 200,
+            caller = "AdbStarter.rediscover",
+            forceRefresh = true
+        )
+        if (quickHit in 1..65535) return quickHit
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return -1
+
+        return withTimeoutOrNull(timeoutMs) {
+            callbackFlow<Int> {
+                val adbMdns = AdbMdns(context.applicationContext, AdbMdns.TLS_CONNECT, Observer { (_, p) ->
+                    if (p in 1..65535) {
+                        trySend(p)
+                    }
+                })
+                withContext(Dispatchers.Main) {
+                    adbMdns.start()
+                }
+                val pollJob = launch(Dispatchers.IO) {
+                    while (isActive) {
+                        val hit = AdbPortProber.findActiveLoopbackPort(
+                            context = context,
+                            timeoutMs = 200,
+                            caller = "AdbStarter.rediscoverPoll",
+                            forceRefresh = true
+                        )
+                        if (hit in 1..65535) {
+                            trySend(hit)
+                            break
+                        }
+                        delay(400)
+                    }
+                }
+                awaitClose {
+                    pollJob.cancel()
+                    adbMdns.stop()
+                }
+            }.first()
+        } ?: -1
     }
 
     suspend fun stopTcp(context: Context, port: Int, host: String? = "127.0.0.1") {
@@ -244,9 +366,8 @@ object AdbStarter {
             return
         }
         runCatching {
-            val cr = context.contentResolver
-            if (context.checkSelfPermission(WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED) {
-                Settings.Global.putLong(cr, "adb_allowed_connection_time", 0L)
+            if (EnvironmentUtils.canToggleAdb(context)) {
+                EnvironmentUtils.putGlobalLongSafely(context, "adb_allowed_connection_time", 0L)
             }
 
             if (!EnvironmentUtils.isAdbEnabled()) {
@@ -266,7 +387,7 @@ object AdbStarter {
                 }
             }
         }.onFailure {
-            if (EnvironmentUtils.getAdbTcpPort() > 0) {
+            if (EnvironmentUtils.getLiveAdbTcpPort() > 0) {
                 ShizukuStateMachine.update()
                 withContext(Dispatchers.Main) {
                     val message = when (it) {

@@ -131,11 +131,9 @@ class AdbDialogFragment : DialogFragment() {
             win.setGravity(android.view.Gravity.CENTER)
         }
 
-        if (context.checkSelfPermission(WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED) {
-            runCatching {
-                Settings.Global.putLong(context.contentResolver, "adb_allowed_connection_time", 0L)
-                Settings.Global.putInt(context.contentResolver, "adb_wifi_enabled", 1)
-            }
+        if (EnvironmentUtils.canToggleAdb(context)) {
+            EnvironmentUtils.putGlobalLongSafely(context, "adb_allowed_connection_time", 0L)
+            EnvironmentUtils.putGlobalIntSafely(context, "adb_wifi_enabled", 1)
         }
 
         val isWifi = HotspotHelper.isWifiConnected(context)
