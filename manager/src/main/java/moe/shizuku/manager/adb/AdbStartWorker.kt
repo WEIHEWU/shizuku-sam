@@ -1,6 +1,5 @@
 package moe.shizuku.manager.adb
 
-import android.Manifest.permission.WRITE_SECURE_SETTINGS
 import android.app.KeyguardManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,7 +7,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.database.ContentObserver
 import android.os.Build
@@ -25,16 +23,20 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import androidx.work.workDataOf
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import moe.shizuku.manager.AppConstants
 import moe.shizuku.manager.R
 import moe.shizuku.manager.ShizukuSettings
@@ -53,50 +55,54 @@ class AdbStartWorker(
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
-        val allowEnableWifi = inputData.getBoolean(KEY_ALLOW_ENABLE_WIFI, false)
-        val isBackground = !allowEnableWifi
         try {
             if (Shizuku.pingBinder()) {
                 StartupCoordinator.onStartSucceeded("ADB")
                 return Result.success()
             }
 
-            if (isBackground && StartupCoordinator.isAutoRetryStopped()) {
+            if (StartupCoordinator.isAutoRetryStopped()) {
                 StartupCoordinator.recordLog("ADB_WORKER", "SKIP doWork: retryStoppedByUser=true")
                 return Result.failure()
             }
 
             val cr = applicationContext.contentResolver
 
-            if (allowEnableWifi && EnvironmentUtils.canToggleAdb(applicationContext)) {
+            // Give the system time to stabilize after reboot before toggling wireless debugging.
+            // Samsung One UI takes longer to settle — give it 3000ms vs 1500ms on other OEMs.
+            if (runAttemptCount == 0 && !EnvironmentUtils.isAdbEnabled(applicationContext)) {
+                val baseDelay = if (EnvironmentUtils.isSamsung()) 3000L else 1500L
+                delay(baseDelay)
+            }
+
+            // Keep ADB authorization from expiring without ever modifying Settings.Global.ADB_ENABLED.
+            if (EnvironmentUtils.canToggleAdb(applicationContext)) {
                 EnvironmentUtils.putGlobalLongSafely(applicationContext, "adb_allowed_connection_time", 0L)
             }
 
-            // Fast path 1: TCP mode / 5555 loopback — works completely offline without Wi-Fi or LNP gates.
+            // Fast path 1: TCP mode / 5555 loopback — works completely offline without Wi-Fi.
             if (ShizukuSettings.getTcpMode()) {
-                val desiredPort = ShizukuSettings.getTcpPort()
-                if (desiredPort in 1..65535) {
-                    val probeTimeouts = if (runAttemptCount == 0) intArrayOf(600, 1000, 1500) else intArrayOf(600)
-                    var ep: Pair<String, Int>? = null
-                    for ((idx, timeoutMs) in probeTimeouts.withIndex()) {
-                        if (idx > 0) delay(300)
-                        ep = AdbPortProber.probeOpenEndpoint(
-                            port = desiredPort,
-                            timeoutMs = timeoutMs,
-                            caller = "AdbStartWorker.tcpMode",
-                            context = applicationContext,
-                            isBackground = isBackground
-                        )
-                        if (ep != null) break
+                val desiredPort = ShizukuSettings.getTcpPort().takeIf { it in 1..65535 } ?: 5555
+                val probeTimeouts = if (runAttemptCount == 0) intArrayOf(600, 1000, 1500) else intArrayOf(600)
+                var ep: Pair<String, Int>? = null
+                for ((idx, timeoutMs) in probeTimeouts.withIndex()) {
+                    if (idx > 0) delay(300)
+                    ep = AdbPortProber.probeOpenEndpoint(
+                        port = desiredPort,
+                        timeoutMs = timeoutMs,
+                        caller = "AdbStartWorker.tcpMode",
+                        context = applicationContext,
+                        isBackground = true
+                    )
+                    if (ep != null) break
+                }
+                if (ep != null) {
+                    AdbStarter.startAdb(applicationContext, ep.first, ep.second)
+                    if (!Starter.waitForBinder()) {
+                        throw TimeoutException("等待 Shizuku 服务响应超时 (${ep.first}:${ep.second})")
                     }
-                    if (ep != null) {
-                        AdbStarter.startAdb(applicationContext, ep.first, ep.second)
-                        if (!Starter.waitForBinder()) {
-                            throw TimeoutException("等待 Shizuku 服务响应超时 (${ep.first}:${ep.second})")
-                        }
-                        StartupCoordinator.onStartSucceeded("ADB")
-                        return Result.success()
-                    }
+                    StartupCoordinator.onStartSucceeded("ADB")
+                    return Result.success()
                 }
             }
 
@@ -116,7 +122,7 @@ class AdbStartWorker(
                     timeoutMs = 400,
                     caller = "AdbStartWorker.forceWadb",
                     context = applicationContext,
-                    isBackground = isBackground
+                    isBackground = true
                 )
                 if (ep != null) {
                     AdbStarter.startAdb(applicationContext, ep.first, ep.second)
@@ -128,24 +134,24 @@ class AdbStartWorker(
                 }
             }
 
-            // Fast path 3: known tcpPort or savedPort open on 127.0.0.1 loopback
+            // Fast path 3: known live tcpPort or (on first attempt) savedPort open on 127.0.0.1 loopback
             val tcpEndpoint = if (tcpPort > 0 && isWifiOk) {
                 AdbPortProber.probeOpenEndpoint(
                     port = tcpPort,
                     timeoutMs = 400,
                     caller = "AdbStartWorker.tcpPort",
                     context = applicationContext,
-                    isBackground = isBackground
+                    isBackground = true
                 )
             } else null
 
-            val savedEndpoint = if (tcpEndpoint == null && savedPort > 0 && isWifiOk) {
+            val savedEndpoint = if (tcpEndpoint == null && savedPort > 0 && isWifiOk && runAttemptCount == 0) {
                 AdbPortProber.probeOpenEndpoint(
                     port = savedPort,
                     timeoutMs = 400,
                     caller = "AdbStartWorker.savedPort",
                     context = applicationContext,
-                    isBackground = isBackground
+                    isBackground = true
                 )
             } else null
 
@@ -159,137 +165,155 @@ class AdbStartWorker(
                 return Result.success()
             }
 
-            // mDNS fallback path requires LocalNetworkGate (in background) and coordinator lock
-            if (isBackground && !LocalNetworkGate.checkOrSkip(
-                    caller = "AdbStartWorker.mDNS",
-                    port = -1,
-                    context = applicationContext,
-                    isBackground = true,
-                    requiresLocalNetwork = true
-                )
-            ) {
-                return Result.failure()
-            }
+            // Upstream mDNS wireless discovery loop with Samsung One UI reset retries and guaranteed cleanup
+            var wifiObserver: ContentObserver? = null
+            var unlockReceiver: BroadcastReceiver? = null
+            var adbMdnsRef: AdbMdns? = null
+            var timeoutJob: Job? = null
 
-            if (!StartupCoordinator.tryBeginStart("ADB", userInitiated = allowEnableWifi, caller = "AdbStartWorker.doWork")) {
-                return Result.failure()
-            }
-
-            val (resolvedHost, port) = run {
-                val isWifiAdbEnabled = Settings.Global.getInt(cr, "adb_wifi_enabled", 0) == 1
-                if (!allowEnableWifi && !isWifiAdbEnabled) {
-                    Log.i(AppConstants.TAG, "doWork: adb_wifi_enabled is 0 and allowEnableWifi=false; aborting background start")
-                    StartupCoordinator.onStartFailed(
-                        StartupCoordinator.FailureReason.ADB_WIFI_DISABLED,
-                        "系统无线调试开关处于关闭状态",
-                        userInitiated = false,
-                        caller = "AdbStartWorker.doWork"
-                    )
-                    return Result.failure()
-                }
+            val (resolvedHost, port) = try {
                 callbackFlow {
                     val adbMdns = AdbMdns(applicationContext, AdbMdns.TLS_CONNECT, Observer { (_, p) ->
                         if (p > 0) {
                             trySend("127.0.0.1" to p)
                         }
-                    }, isBackground = isBackground)
+                    }, isBackground = true)
+                    adbMdnsRef = adbMdns
 
-                        var awaitingAuth = false
-                        var timeoutJob: Job? = null
-                        var unlockReceiver: BroadcastReceiver? = null
+                    var awaitingAuth = false
+                    var samsungResetCount = 0
+                    val maxSamsungResets = if (EnvironmentUtils.isSamsung()) 4 else 0
 
-                        fun startDiscoveryWithTimeout() {
-                            adbMdns.start()
-                            timeoutJob?.cancel()
-                            timeoutJob = launch {
-                                delay(45_000L)
+                    fun startDiscoveryWithTimeout() {
+                        adbMdns.start()
+                        timeoutJob?.cancel()
+                        timeoutJob = launch {
+                            delay(MDNS_DISCOVERY_TIMEOUT_MS)
+                            val fallbackLoopbackPort = withContext(Dispatchers.IO) {
+                                AdbPortProber.findActiveLoopbackPort(
+                                    context = applicationContext,
+                                    timeoutMs = 200,
+                                    caller = "AdbStartWorker.mdnsTimeoutFallback",
+                                    isBackground = true,
+                                    forceRefresh = true
+                                )
+                            }
+                            if (fallbackLoopbackPort in 1..65535) {
+                                Log.i(AppConstants.TAG, "doWork: mDNS timed out, falling back to loopback port $fallbackLoopbackPort")
+                                trySend("127.0.0.1" to fallbackLoopbackPort)
+                            } else {
                                 close(TimeoutException("Timed out during mDNS port discovery"))
                             }
                         }
+                    }
 
-                        fun handleAuth() {
-                            val km = applicationContext.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-                            if (km?.isKeyguardLocked == true && allowEnableWifi) {
-                                runCatching {
-                                    val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null) {
-                                        nm.createNotificationChannel(
-                                            NotificationChannel(
-                                                CHANNEL_ID,
-                                                applicationContext.getString(R.string.notification_channel_adb_pairing),
-                                                NotificationManager.IMPORTANCE_LOW
-                                            )
+                    fun handleAuth() {
+                        val km = applicationContext.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                        if (km?.isKeyguardLocked == true) {
+                            runCatching {
+                                val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null) {
+                                    nm.createNotificationChannel(
+                                        NotificationChannel(
+                                            CHANNEL_ID,
+                                            applicationContext.getString(R.string.notification_channel_adb_pairing),
+                                            NotificationManager.IMPORTANCE_LOW
                                         )
-                                    }
-                                    val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-                                        .setSmallIcon(R.drawable.ic_system_icon)
-                                        .setContentTitle(applicationContext.getString(R.string.app_name))
-                                        .setContentText("等待解锁后自动启动无线调试服务…")
-                                        .setOngoing(true)
-                                        .setSilent(true)
-                                        .build()
-                                    val foregroundInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                                        ForegroundInfo(
-                                            NOTIFICATION_ID,
-                                            notification,
-                                            ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE
-                                        )
-                                    } else {
-                                        ForegroundInfo(NOTIFICATION_ID, notification)
-                                    }
-                                    setForegroundAsync(foregroundInfo)
+                                    )
                                 }
-                                val filter = IntentFilter(Intent.ACTION_USER_PRESENT)
-                                unlockReceiver = object : BroadcastReceiver() {
-                                    override fun onReceive(context: Context, intent: Intent) {
-                                        if (intent.action == Intent.ACTION_USER_PRESENT) {
-                                            runCatching { context.unregisterReceiver(this) }
-                                            unlockReceiver = null
-                                            if (allowEnableWifi && EnvironmentUtils.canToggleAdb(applicationContext)) {
-                                                EnvironmentUtils.putGlobalIntSafely(applicationContext, "adb_wifi_enabled", 1)
-                                            }
-                                        }
-                                    }
+                                val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+                                    .setSmallIcon(R.drawable.ic_system_icon)
+                                    .setContentTitle(applicationContext.getString(R.string.app_name))
+                                    .setContentText("等待解锁后自动启动无线调试服务…")
+                                    .setOngoing(true)
+                                    .setSilent(true)
+                                    .build()
+                                val foregroundInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                                    ForegroundInfo(
+                                        NOTIFICATION_ID,
+                                        notification,
+                                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                                    )
+                                } else {
+                                    ForegroundInfo(NOTIFICATION_ID, notification)
                                 }
-                                ContextCompat.registerReceiver(
-                                    applicationContext,
-                                    unlockReceiver,
-                                    filter,
-                                    ContextCompat.RECEIVER_NOT_EXPORTED
-                                )
-                            } else {
-                                awaitingAuth = true
-                            }
-                            timeoutJob?.cancel()
-                            adbMdns.stop()
-                        }
-
-                        val observer = object : ContentObserver(null) {
-                            override fun onChange(selfChange: Boolean) {
-                                when (Settings.Global.getInt(cr, "adb_wifi_enabled", 0)) {
-                                    0 -> if (awaitingAuth || !allowEnableWifi) {
-                                        close(SecurityException("Wireless debugging is disabled or network is not authorized"))
-                                    } else {
-                                        handleAuth()
-                                    }
-                                    1 -> startDiscoveryWithTimeout()
+                                launch {
+                                    runCatching { setForeground(foregroundInfo) }
+                                        .onFailure { Log.w(AppConstants.TAG, "doWork: foreground promotion failed", it) }
                                 }
                             }
+                            val filter = IntentFilter(Intent.ACTION_USER_PRESENT)
+                            val receiver = object : BroadcastReceiver() {
+                                override fun onReceive(context: Context, intent: Intent) {
+                                    if (intent.action == Intent.ACTION_USER_PRESENT) {
+                                        runCatching { context.unregisterReceiver(this) }
+                                        unlockReceiver = null
+                                        EnvironmentUtils.putGlobalIntSafely(applicationContext, "adb_wifi_enabled", 1)
+                                    }
+                                }
+                            }
+                            unlockReceiver = receiver
+                            ContextCompat.registerReceiver(
+                                applicationContext,
+                                receiver,
+                                filter,
+                                ContextCompat.RECEIVER_NOT_EXPORTED
+                            )
+                        } else {
+                            awaitingAuth = true
                         }
+                        timeoutJob?.cancel()
+                        adbMdns.stop()
+                    }
 
-                        if (allowEnableWifi && EnvironmentUtils.canToggleAdb(applicationContext)) {
-                            EnvironmentUtils.putGlobalIntSafely(applicationContext, "adb_wifi_enabled", 1)
+                    val observer = object : ContentObserver(null) {
+                        override fun onChange(selfChange: Boolean) {
+                            when (runCatching { Settings.Global.getInt(cr, "adb_wifi_enabled", 0) }.getOrDefault(0)) {
+                                0 -> if (awaitingAuth) {
+                                    close(SecurityException("Network is not authorized for wireless debugging"))
+                                } else if (samsungResetCount < maxSamsungResets) {
+                                    samsungResetCount++
+                                    launch {
+                                        delay(300L * samsungResetCount)
+                                        EnvironmentUtils.putGlobalIntSafely(applicationContext, "adb_wifi_enabled", 1)
+                                    }
+                                } else {
+                                    handleAuth()
+                                }
+                                1 -> startDiscoveryWithTimeout()
+                            }
                         }
-                        cr.registerContentObserver(Settings.Global.getUriFor("adb_wifi_enabled"), false, observer)
-                        startDiscoveryWithTimeout()
+                    }
+                    wifiObserver = observer
 
-                        awaitClose {
-                            adbMdns.stop()
-                            timeoutJob?.cancel()
-                            runCatching { cr.unregisterContentObserver(observer) }
-                            unlockReceiver?.let { runCatching { applicationContext.unregisterReceiver(it) } }
+                    cr.registerContentObserver(Settings.Global.getUriFor("adb_wifi_enabled"), false, observer)
+                    EnvironmentUtils.putGlobalIntSafely(applicationContext, "adb_wifi_enabled", 1)
+                    startDiscoveryWithTimeout()
+
+                    awaitClose {
+                        adbMdns.stop()
+                        timeoutJob?.cancel()
+                        wifiObserver?.let { obs ->
+                            wifiObserver = null
+                            runCatching { cr.unregisterContentObserver(obs) }
                         }
-                    }.first()
+                        unlockReceiver?.let { rcv ->
+                            unlockReceiver = null
+                            runCatching { applicationContext.unregisterReceiver(rcv) }
+                        }
+                    }
+                }.first()
+            } finally {
+                timeoutJob?.cancel()
+                adbMdnsRef?.stop()
+                wifiObserver?.let { obs ->
+                    wifiObserver = null
+                    runCatching { cr.unregisterContentObserver(obs) }
+                }
+                unlockReceiver?.let { rcv ->
+                    unlockReceiver = null
+                    runCatching { applicationContext.unregisterReceiver(rcv) }
+                }
             }
 
             Log.i(AppConstants.TAG, "doWork: resolved endpoint $resolvedHost:$port, starting ADB client")
@@ -321,58 +345,61 @@ class AdbStartWorker(
                 StartupCoordinator.onStartFailed(
                     reason = StartupCoordinator.classifyThrowable(e),
                     detail = e.localizedMessage ?: e.javaClass.simpleName,
-                    userInitiated = allowEnableWifi,
+                    userInitiated = false,
                     caller = "AdbStartWorker.doWork"
                 )
-                Result.failure()
+                Result.retry()
             }
         }
     }
 
     companion object {
+        const val WORK_NAME = "adb_start_worker"
         private const val CHANNEL_ID = "AdbStartWorker"
         private const val NOTIFICATION_ID = 1448
-        private const val KEY_ALLOW_ENABLE_WIFI = "allow_enable_wifi"
+        private const val MDNS_DISCOVERY_TIMEOUT_MS = 15_000L
+        private val enqueueScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-        fun enqueue(context: Context, allowEnableWifi: Boolean = false) {
+        fun enqueue(context: Context, forceReplace: Boolean = false) {
+            val appContext = context.applicationContext
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                val um = context.getSystemService(android.os.UserManager::class.java)
+                val um = appContext.getSystemService(android.os.UserManager::class.java)
                 if (um != null && !um.isUserUnlocked) return
             }
 
-            if (!allowEnableWifi && StartupCoordinator.isAutoRetryStopped()) {
+            if (!forceReplace && StartupCoordinator.isAutoRetryStopped()) {
                 StartupCoordinator.recordLog("ADB_WORKER", "SKIP enqueue: retryStoppedByUser=true")
                 return
             }
 
-            if (!LocalNetworkGate.checkOrSkip(
-                    caller = "AdbStartWorker.enqueue",
-                    port = -1,
-                    context = context,
-                    isBackground = !allowEnableWifi
-                )
-            ) {
-                return
+            enqueueScope.launch {
+                runCatching {
+                    val waitsForWifi = EnvironmentUtils.isWifiRequired(appContext) && !ShizukuSettings.isForceStartWadbEnabled()
+                    val cb = Constraints.Builder()
+                    if (waitsForWifi) {
+                        cb.setRequiredNetworkType(NetworkType.CONNECTED)
+                    }
+                    val request = OneTimeWorkRequestBuilder<AdbStartWorker>()
+                        .setConstraints(cb.build())
+                        .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
+                        .build()
+
+                    val wm = WorkManager.getInstance(appContext)
+                    val runningNow = runCatching {
+                        wm.getWorkInfosForUniqueWork(WORK_NAME).get(2, TimeUnit.SECONDS)
+                            ?.any { it.state == WorkInfo.State.RUNNING } == true
+                    }.getOrDefault(false)
+
+                    val policy = if (AdbStarter.keyOfferInFlight || (!forceReplace && runningNow)) {
+                        ExistingWorkPolicy.KEEP
+                    } else {
+                        ExistingWorkPolicy.REPLACE
+                    }
+                    wm.enqueueUniqueWork(WORK_NAME, policy, request)
+                }.onFailure { err ->
+                    Log.w(AppConstants.TAG, "AdbStartWorker.enqueue failed", err)
+                }
             }
-
-            val cb = Constraints.Builder()
-            if (EnvironmentUtils.isWifiRequired(context) && !ShizukuSettings.isForceStartWadbEnabled()) {
-                cb.setRequiredNetworkType(NetworkType.UNMETERED)
-            }
-            val constraints = cb.build()
-
-            val request = OneTimeWorkRequestBuilder<AdbStartWorker>()
-                .setConstraints(constraints)
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
-                .setInputData(workDataOf(KEY_ALLOW_ENABLE_WIFI to allowEnableWifi))
-                .build()
-
-            val policy = if (AdbStarter.keyOfferInFlight) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE
-            WorkManager.getInstance(context).enqueueUniqueWork(
-                "adb_start_worker",
-                policy,
-                request
-            )
         }
     }
 }

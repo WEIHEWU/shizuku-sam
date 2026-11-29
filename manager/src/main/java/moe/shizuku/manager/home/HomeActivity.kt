@@ -2056,10 +2056,10 @@ abstract class HomeActivity : MaxHzActivity() {
     }
 
     /**
-     * 通过无线调试「启动」服务（100% 对齐上游 ShizukuPlus StartWirelessAdbViewHolder）：
-     * - 点击时若已有 WRITE_SECURE_SETTINGS，先写 ADB_ENABLED = 1 与 adb_allowed_connection_time = 0L，
+     * 通过无线调试「启动」服务（对齐上游 ShizukuPlus StartWirelessAdbViewHolder）：
+     * - 点击时若已有特权权限，仅写 adb_allowed_connection_time = 0L（严禁修改 USB 调试总开关），
      *   不在探测回环端口前写 adb_wifi_enabled = 1（仅在打开搜索框 AdbDialogFragment 时写入）；
-     * - 依次排查 127.0.0.1 回环开放端口、主页后台 mDNS 预发现端口及系统属性端口，
+     * - 依次排查 127.0.0.1 回环开放端口、主页后台 mDNS 预发现端口及系统实时端口，
      *   命中则直连 StarterActivity，否则按上游逻辑停止残留 TCP 或开启搜索弹窗。
      */
     private fun handleWirelessAdbStartClick() {
@@ -2083,7 +2083,6 @@ abstract class HomeActivity : MaxHzActivity() {
 
             val activeLoopbackPort = withContext(Dispatchers.IO) {
                 if (EnvironmentUtils.canToggleAdb(this@HomeActivity)) {
-                    EnvironmentUtils.putGlobalIntSafely(this@HomeActivity, Settings.Global.ADB_ENABLED, 1)
                     EnvironmentUtils.putGlobalLongSafely(this@HomeActivity, "adb_allowed_connection_time", 0L)
                 }
 

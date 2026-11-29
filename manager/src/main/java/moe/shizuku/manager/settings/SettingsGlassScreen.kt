@@ -44,6 +44,7 @@ import moe.shizuku.manager.ktx.setComponentEnabled
 import moe.shizuku.manager.receiver.BootCompleteReceiver
 import moe.shizuku.manager.service.WatchdogService
 import moe.shizuku.manager.utils.CustomTabsHelper
+import moe.shizuku.manager.utils.EnvironmentUtils
 import moe.shizuku.manager.utils.RootBootScriptHelper
 import rikka.material.app.LocaleDelegate
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -91,7 +92,12 @@ fun SettingsGlassScreen(
     val bgBrush = glassBackgroundBrush(isDark = isDark, isBlackNightTheme = isBlackNightTheme)
 
     val bootComponent = remember { ComponentName(context.packageName, BootCompleteReceiver::class.java.name) }
-    var startOnBoot by remember { mutableStateOf(context.packageManager.isComponentEnabled(bootComponent)) }
+    LaunchedEffect(bootComponent) {
+        if (!context.packageManager.isComponentEnabled(bootComponent)) {
+            context.packageManager.setComponentEnabled(bootComponent, true)
+        }
+    }
+    var startOnBoot by remember { mutableStateOf(ShizukuSettings.isKeepStartOnBoot()) }
     var watchdog by remember { mutableStateOf(ShizukuSettings.getWatchdog()) }
     var showForegroundNotification by remember { mutableStateOf(ShizukuSettings.getShowForegroundNotification()) }
     var tcpMode by remember { mutableStateOf(ShizukuSettings.getTcpMode()) }
@@ -174,12 +180,21 @@ fun SettingsGlassScreen(
                             checked = startOnBoot,
                             groupExpanded = startupExpanded,
                             onCheckedChange = { checked ->
-                                context.packageManager.setComponentEnabled(bootComponent, checked)
-                                startOnBoot = context.packageManager.isComponentEnabled(bootComponent)
+                                if (!context.packageManager.isComponentEnabled(bootComponent)) {
+                                    context.packageManager.setComponentEnabled(bootComponent, true)
+                                }
                                 ShizukuSettings.getPreferences().edit().putBoolean(ShizukuSettings.KEEP_START_ON_BOOT, checked).apply()
+                                startOnBoot = checked
                                 if (checked) {
-                                    ShizukuSettings.setLastLaunchMode(ShizukuSettings.LaunchMethod.ROOT)
-                                    RootBootScriptHelper.installBootScript()
+                                    val currentMode = ShizukuSettings.getLastLaunchMode()
+                                    if (currentMode == ShizukuSettings.LaunchMethod.ROOT ||
+                                        (currentMode == ShizukuSettings.LaunchMethod.UNKNOWN && EnvironmentUtils.isRooted())
+                                    ) {
+                                        if (currentMode == ShizukuSettings.LaunchMethod.UNKNOWN) {
+                                            ShizukuSettings.setLastLaunchMode(ShizukuSettings.LaunchMethod.ROOT)
+                                        }
+                                        RootBootScriptHelper.installBootScript()
+                                    }
                                 } else {
                                     RootBootScriptHelper.removeBootScript()
                                 }

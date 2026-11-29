@@ -1,16 +1,20 @@
 package moe.shizuku.manager
 
 import android.app.Application
+import android.content.ComponentName
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.UserManager
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.work.Configuration
 import com.topjohnwu.superuser.Shell
 import moe.shizuku.manager.ktx.logd
+import moe.shizuku.manager.receiver.BootCompleteReceiver
 import moe.shizuku.manager.service.WatchdogAlarmReceiver
 import moe.shizuku.manager.service.WatchdogService
 import moe.shizuku.manager.service.WatchdogWorker
+import moe.shizuku.manager.utils.ReconnectTrigger
 import moe.shizuku.manager.utils.ShizukuStateMachine
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 import rikka.core.util.BuildUtils.atLeast30
@@ -54,6 +58,19 @@ class ShizukuApplication : Application(), Configuration.Provider {
         init(this)
         val userManager = getSystemService(Context.USER_SERVICE) as? UserManager
         val isUnlocked = userManager == null || userManager.isUserUnlocked
+
+        // Auto-heal BootCompleteReceiver if an older version disabled it via PackageManager
+        runCatching {
+            val bootComp = ComponentName(this, BootCompleteReceiver::class.java)
+            if (packageManager.getComponentEnabledSetting(bootComp) == PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {
+                packageManager.setComponentEnabledSetting(
+                    bootComp,
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                    PackageManager.DONT_KILL_APP
+                )
+            }
+        }
+
         if (isUnlocked) {
             if (ShizukuSettings.getWatchdog()) {
                 WatchdogService.start(this)
@@ -64,6 +81,9 @@ class ShizukuApplication : Application(), Configuration.Provider {
         } else {
             logd("ShizukuApplication", "User is locked (Direct Boot) - deferring Watchdog and auto-start until unlock")
         }
+
+        // Register Wi-Fi / Ethernet reconnect trigger (upstream ShizukuPlus ReconnectTrigger)
+        ReconnectTrigger.install(this)
     }
 
 }

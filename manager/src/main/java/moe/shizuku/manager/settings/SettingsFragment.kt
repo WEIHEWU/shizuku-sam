@@ -27,6 +27,7 @@ import moe.shizuku.manager.ktx.toHtml
 import moe.shizuku.manager.receiver.BootCompleteReceiver
 import moe.shizuku.manager.maxhz.MaxHzComposeRefreshBus
 import moe.shizuku.manager.utils.CustomTabsHelper
+import moe.shizuku.manager.utils.EnvironmentUtils
 import moe.shizuku.manager.utils.RootBootScriptHelper
 import rikka.core.util.ResourceUtils
 import rikka.material.app.LocaleDelegate
@@ -73,21 +74,32 @@ class SettingsFragment : PreferenceFragmentCompat() {
         useSystemColorPreference = findPreference(KEY_USE_SYSTEM_COLOR)!!
 
         val componentName = ComponentName(context.packageName, BootCompleteReceiver::class.java.name)
+        if (!context.packageManager.isComponentEnabled(componentName)) {
+            context.packageManager.setComponentEnabled(componentName, true)
+        }
 
-        startOnBootPreference.isChecked = context.packageManager.isComponentEnabled(componentName)
+        startOnBootPreference.isChecked = ShizukuSettings.isKeepStartOnBoot()
         startOnBootPreference.onPreferenceChangeListener =
             Preference.OnPreferenceChangeListener { _: Preference?, newValue: Any ->
                 if (newValue is Boolean) {
-                    context.packageManager.setComponentEnabled(componentName, newValue)
-                    val enabled = context.packageManager.isComponentEnabled(componentName) == newValue
+                    if (!context.packageManager.isComponentEnabled(componentName)) {
+                        context.packageManager.setComponentEnabled(componentName, true)
+                    }
                     ShizukuSettings.getPreferences().edit().putBoolean(KEEP_START_ON_BOOT, newValue).apply()
                     if (newValue) {
-                        ShizukuSettings.setLastLaunchMode(ShizukuSettings.LaunchMethod.ROOT)
-                        RootBootScriptHelper.installBootScript()
+                        val currentMode = ShizukuSettings.getLastLaunchMode()
+                        if (currentMode == ShizukuSettings.LaunchMethod.ROOT ||
+                            (currentMode == ShizukuSettings.LaunchMethod.UNKNOWN && EnvironmentUtils.isRooted())
+                        ) {
+                            if (currentMode == ShizukuSettings.LaunchMethod.UNKNOWN) {
+                                ShizukuSettings.setLastLaunchMode(ShizukuSettings.LaunchMethod.ROOT)
+                            }
+                            RootBootScriptHelper.installBootScript()
+                        }
                     } else {
                         RootBootScriptHelper.removeBootScript()
                     }
-                    enabled
+                    true
                 } else false
             }
 

@@ -7,11 +7,13 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
+import android.os.Looper
 import android.os.SystemProperties
 import android.provider.Settings
 import moe.shizuku.manager.ShizukuSettings
 import moe.shizuku.manager.adb.AdbPortProber
 import moe.shizuku.manager.admin.DhizukuAdminReceiver
+import moe.shizuku.manager.maxhz.MaxHzShell
 import java.io.File
 
 object EnvironmentUtils {
@@ -125,6 +127,9 @@ object EnvironmentUtils {
         valueStr: String,
         directWrite: () -> Boolean
     ): Boolean {
+        // Never modify the user's USB debugging toggle (adb_enabled).
+        if (key == Settings.Global.ADB_ENABLED) return false
+
         val wroteDirect = try {
             directWrite()
         } catch (_: Throwable) {
@@ -133,7 +138,7 @@ object EnvironmentUtils {
         if (wroteDirect) return true
 
         if (DhizukuHelper.isDeviceOwner(context) || DhizukuHelper.isProfileOwner(context)) {
-            return try {
+            val wroteDpm = try {
                 val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
                 val admin = DhizukuAdminReceiver.getComponentName(context)
                 if (dpm != null) {
@@ -145,6 +150,20 @@ object EnvironmentUtils {
             } catch (_: Throwable) {
                 false
             }
+            if (wroteDpm) return true
+        }
+
+        // Android 17 fallback via privileged shell when service or Root is active
+        if (runCatching { MaxHzShell.isReady() }.getOrDefault(false)) {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                Thread {
+                    runCatching { MaxHzShell.execRaw("settings put global $key $valueStr") }
+                }.start()
+                return false
+            }
+            return runCatching {
+                MaxHzShell.execRaw("settings put global $key $valueStr").code == 0
+            }.getOrDefault(false)
         }
         return false
     }
@@ -178,23 +197,45 @@ object EnvironmentUtils {
     }
 
     fun isWifiRequired(context: Context? = null): Boolean {
-        if (ShizukuSettings.getTcpMode()) return false
         if (getLiveAdbTcpPort() > 0) return false
-        if (!moe.shizuku.manager.adb.LocalNetworkGate.checkOrSkip(
-                caller = "EnvironmentUtils.isWifiRequired",
-                port = 5555,
-                context = context,
-                isBackground = true,
-                host = "127.0.0.1"
-            )
-        ) {
-            return true
+        if (ShizukuSettings.getTcpMode()) {
+            val desiredPort = ShizukuSettings.getTcpPort().takeIf { it in 1..65535 } ?: 5555
+            if (runCatching {
+                    AdbPortProber.isPortOpen(
+                        desiredPort,
+                        120,
+                        caller = "EnvironmentUtils.isWifiRequired.tcpMode",
+                        context = context,
+                        isBackground = true
+                    )
+                }.getOrDefault(false)
+            ) {
+                return false
+            }
         }
-        if (runCatching { AdbPortProber.isPortOpen(5555, 100, caller = "EnvironmentUtils.isWifiRequired", context = context, isBackground = true) }.getOrDefault(false)) {
+        if (runCatching {
+                AdbPortProber.isPortOpen(
+                    5555,
+                    100,
+                    caller = "EnvironmentUtils.isWifiRequired",
+                    context = context,
+                    isBackground = true
+                )
+            }.getOrDefault(false)
+        ) {
             return false
         }
         val lastPort = ShizukuSettings.getLastPort()
-        if (lastPort in 1..65535 && runCatching { AdbPortProber.isPortOpen(lastPort, 100, caller = "EnvironmentUtils.isWifiRequired", context = context, isBackground = true) }.getOrDefault(false)) {
+        if (lastPort in 1..65535 && runCatching {
+                AdbPortProber.isPortOpen(
+                    lastPort,
+                    100,
+                    caller = "EnvironmentUtils.isWifiRequired",
+                    context = context,
+                    isBackground = true
+                )
+            }.getOrDefault(false)
+        ) {
             return false
         }
         return true

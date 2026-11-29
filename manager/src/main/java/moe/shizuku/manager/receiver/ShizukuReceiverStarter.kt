@@ -1,8 +1,6 @@
 package moe.shizuku.manager.receiver
 
-import android.Manifest.permission.WRITE_SECURE_SETTINGS
 import android.content.Context
-import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
 import androidx.work.WorkManager
@@ -27,14 +25,13 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 object ShizukuReceiverStarter {
 
-    const val WORK_NAME = "adb_start_worker"
+    const val WORK_NAME = AdbStartWorker.WORK_NAME
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val isRootStarting = AtomicBoolean(false)
 
     fun start(
         context: Context,
         forceStart: Boolean = false,
-        allowEnableWifi: Boolean = false,
         onComplete: (() -> Unit)? = null
     ) {
         if (!forceStart && (UserHandleCompat.myUserId() > 0
@@ -54,51 +51,76 @@ object ShizukuReceiverStarter {
         val launchMode = ShizukuSettings.getLastLaunchMode()
         val isKeepBoot = ShizukuSettings.isKeepStartOnBoot()
 
-        if (launchMode == LaunchMethod.ROOT || (launchMode == LaunchMethod.UNKNOWN && isKeepBoot)) {
-            if (!StartupCoordinator.tryBeginStart("Root", userInitiated = false, caller = "ShizukuReceiverStarter.root")) {
-                onComplete?.invoke()
-                return
+        when {
+            launchMode == LaunchMethod.ROOT -> {
+                launchRootStart(onComplete)
             }
-            if (isRootStarting.compareAndSet(false, true)) {
+            launchMode == LaunchMethod.ADB -> {
+                launchAdbStart(appContext, forceStart)
+                onComplete?.invoke()
+            }
+            isKeepBoot -> {
+                // Unknown previous mode with Start on Boot enabled: probe Root off the caller thread,
+                // otherwise fall back to ADB worker just like upstream ShizukuPlus.
                 scope.launch {
-                    try {
-                        rootStart()
-                    } finally {
-                        isRootStarting.set(false)
-                        StartupCoordinator.releaseInFlightIfIdle()
+                    if (EnvironmentUtils.isRooted()) {
+                        launchRootStart(onComplete)
+                    } else {
+                        launchAdbStart(appContext, forceStart)
                         onComplete?.invoke()
                     }
                 }
-            } else {
-                Log.d(AppConstants.TAG, "Root start is already in progress, skipping redundant start")
-                StartupCoordinator.releaseInFlightIfIdle()
+            }
+            else -> {
+                Log.w(AppConstants.TAG, "Background start not supported (mode=$launchMode)")
                 onComplete?.invoke()
             }
-        } else if (launchMode == LaunchMethod.ADB) {
-            if (!LocalNetworkGate.checkOrSkip(
-                    caller = "ShizukuReceiverStarter.start(ADB)",
-                    port = -1,
-                    context = appContext,
-                    isBackground = !allowEnableWifi
-                )
-            ) {
-                onComplete?.invoke()
-                return
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && (
-                    EnvironmentUtils.canToggleAdb(appContext) ||
-                    ShizukuSettings.getTcpMode() ||
-                    EnvironmentUtils.getLiveAdbTcpPort() > 0
-                )
-            ) {
-                AdbStartWorker.enqueue(appContext, allowEnableWifi = allowEnableWifi)
-            } else {
-                Log.w(AppConstants.TAG, "Missing privilege and TCP mode inactive for background ADB start")
-            }
+        }
+    }
+
+    private fun launchRootStart(onComplete: (() -> Unit)?) {
+        if (!StartupCoordinator.tryBeginStart("Root", userInitiated = false, caller = "ShizukuReceiverStarter.root")) {
             onComplete?.invoke()
+            return
+        }
+        if (isRootStarting.compareAndSet(false, true)) {
+            scope.launch {
+                try {
+                    rootStart()
+                } finally {
+                    isRootStarting.set(false)
+                    StartupCoordinator.releaseInFlightIfIdle()
+                    onComplete?.invoke()
+                }
+            }
         } else {
-            Log.w(AppConstants.TAG, "Background start not supported (mode=$launchMode)")
+            Log.d(AppConstants.TAG, "Root start is already in progress, skipping redundant start")
+            StartupCoordinator.releaseInFlightIfIdle()
             onComplete?.invoke()
+        }
+    }
+
+    private fun launchAdbStart(appContext: Context, forceStart: Boolean) {
+        if (!LocalNetworkGate.checkOrSkip(
+                caller = "ShizukuReceiverStarter.start(ADB)",
+                port = -1,
+                context = appContext,
+                isBackground = true
+            )
+        ) {
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && (
+                EnvironmentUtils.canToggleAdb(appContext) ||
+                ShizukuSettings.getTcpMode() ||
+                ShizukuSettings.isForceStartWadbEnabled() ||
+                ShizukuSettings.getLastPort() > 0 ||
+                EnvironmentUtils.getAdbTcpPort() > 0
+            )
+        ) {
+            AdbStartWorker.enqueue(appContext, forceReplace = forceStart)
+        } else {
+            Log.w(AppConstants.TAG, "Missing privilege and TCP mode inactive for background ADB start")
         }
     }
 

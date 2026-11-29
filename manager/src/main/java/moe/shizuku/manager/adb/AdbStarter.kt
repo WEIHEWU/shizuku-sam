@@ -213,9 +213,9 @@ object AdbStarter {
                         )
                         initialClient.use { adbClient ->
                             log?.invoke("Connected on $initialConnectedHost:$activePort, switching adbd to TCP port $tcpPort...\n")
-                            // Satisfy Android 17 MANAGE_DEBUGGING requirement via uid 2000 shell before restarting adbd
+                            // Keep ADB authorization from expiring without ever modifying USB debugging (adb_enabled).
                             runCatching {
-                                adbClient.command("shell:settings put global adb_enabled 1 2>/dev/null; settings put global adb_allowed_connection_time 0 2>/dev/null; true")
+                                adbClient.command("shell:settings put global adb_allowed_connection_time 0 2>/dev/null; true")
                             }
                             runCatching {
                                 adbClient.command("tcpip:$tcpPort") { log?.invoke(String(it)) }

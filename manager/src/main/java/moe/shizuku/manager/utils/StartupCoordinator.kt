@@ -184,24 +184,6 @@ object StartupCoordinator {
                 recordLog("SKIP_START", "reason=RETRY_STOPPED_BY_USER mode=$mode caller=$caller")
                 return false
             }
-            val snap = _state.value
-            if (snap.autoRetryCount >= MAX_AUTO_RETRIES) {
-                _state.update {
-                    it.copy(
-                        phase = Phase.FAILED,
-                        lastFailureReason = FailureReason.MAX_RETRIES_EXCEEDED,
-                        lastFailureDetail = "后台自动重连已连续失败 ${snap.autoRetryCount} 次，已自动停止重试",
-                        nextRetryAtMs = 0L
-                    )
-                }
-                recordLog("SKIP_START", "reason=MAX_RETRIES_EXCEEDED(${snap.autoRetryCount}/$MAX_AUTO_RETRIES) mode=$mode caller=$caller")
-                return false
-            }
-            if (snap.nextRetryAtMs > now) {
-                val remainMs = snap.nextRetryAtMs - now
-                recordLog("SKIP_START", "reason=BACKOFF_ACTIVE remainMs=$remainMs mode=$mode caller=$caller")
-                return false
-            }
         }
 
         // 检查并释放超时陈旧锁，防止异常协程永久卡住单飞门控
@@ -267,8 +249,7 @@ object StartupCoordinator {
             val backoffMs = backoffDelayMs(nextRetryCount)
             val hasMoreAutoRetries = !userInitiated &&
                 !current.retryStoppedByUser &&
-                reason != FailureReason.LOCAL_NETWORK_PERMISSION_MISSING &&
-                nextRetryCount < MAX_AUTO_RETRIES
+                reason != FailureReason.LOCAL_NETWORK_PERMISSION_MISSING
             val nextPhase = when {
                 current.retryStoppedByUser -> Phase.RETRY_PAUSED
                 reason == FailureReason.LOCAL_NETWORK_PERMISSION_MISSING -> Phase.WAITING_FOR_PERMISSION
@@ -277,11 +258,7 @@ object StartupCoordinator {
             current.copy(
                 phase = nextPhase,
                 inFlightMode = null,
-                lastFailureReason = if (!userInitiated && nextRetryCount >= MAX_AUTO_RETRIES && reason != FailureReason.LOCAL_NETWORK_PERMISSION_MISSING) {
-                    FailureReason.MAX_RETRIES_EXCEEDED
-                } else {
-                    reason
-                },
+                lastFailureReason = reason,
                 lastFailureDetail = detail,
                 lastFailureTimeMs = now,
                 autoRetryCount = nextRetryCount,

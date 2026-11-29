@@ -13,6 +13,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -34,10 +35,17 @@ class WatchdogService : Service() {
     private var lastRestartMs = 0L
     private var consecutiveCrashes = 0
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private var cooldownRetryJob: Job? = null
+    private var stabilityJob: Job? = null
     private var intentionalStop = false
 
     private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
-        consecutiveCrashes = 0
+        cooldownRetryJob?.cancel()
+        stabilityJob?.cancel()
+        stabilityJob = scope.launch {
+            delay(STABILITY_WINDOW_MS)
+            consecutiveCrashes = 0
+        }
         ShizukuSettings.setLastSettledStateRunning(true)
         getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID_CRASH)
         scope.launch(Dispatchers.IO) {
@@ -59,15 +67,10 @@ class WatchdogService : Service() {
 
     private fun handleCrashDetected() {
         if (Shizuku.pingBinder()) {
-            consecutiveCrashes = 0
             return
         }
-        if (StartupCoordinator.isAutoRetryStopped()) {
-            Log.d(TAG, "Watchdog: auto-retry stopped by user, skipping restart")
-            return
-        }
-        if (consecutiveCrashes >= StartupCoordinator.MAX_AUTO_RETRIES) {
-            Log.w(TAG, "Watchdog: max auto-retries (${StartupCoordinator.MAX_AUTO_RETRIES}) reached, stopping background restart")
+        if (!ShizukuSettings.isLastSettledStateRunning() || StartupCoordinator.isAutoRetryStopped()) {
+            Log.d(TAG, "Watchdog: service manually stopped or auto-retry paused, skipping restart")
             return
         }
         if (ShizukuSettings.getLastLaunchMode() == ShizukuSettings.LaunchMethod.ADB) {
@@ -75,16 +78,34 @@ class WatchdogService : Service() {
                 return
             }
         }
+        stabilityJob?.cancel()
         val now = System.currentTimeMillis()
         val cooldown = backoffMs(consecutiveCrashes)
         if (now - lastRestartMs > cooldown) {
+            cooldownRetryJob?.cancel()
             consecutiveCrashes++
             lastRestartMs = now
             notifyRestart()
             ShizukuReceiverStarter.start(applicationContext)
-            Log.d(TAG, "Watchdog: restart #$consecutiveCrashes/${StartupCoordinator.MAX_AUTO_RETRIES} (cooldown was ${cooldown}ms)")
+            Log.d(TAG, "Watchdog: restart #$consecutiveCrashes (cooldown was ${cooldown}ms)")
         } else {
-            Log.d(TAG, "Watchdog: restart suppressed (cooldown active, ${now - lastRestartMs}ms / ${cooldown}ms)")
+            val waitMs = (cooldown - (now - lastRestartMs)).coerceAtLeast(0L) + RESTART_GRACE_MS
+            Log.d(TAG, "Watchdog: restart deferred by cooldown (${now - lastRestartMs}ms / ${cooldown}ms), scheduling retry in ${waitMs}ms")
+            cooldownRetryJob?.cancel()
+            cooldownRetryJob = scope.launch {
+                delay(waitMs)
+                if (!Shizuku.pingBinder() &&
+                    ShizukuSettings.getWatchdog() &&
+                    ShizukuSettings.isLastSettledStateRunning() &&
+                    !StartupCoordinator.isAutoRetryStopped()
+                ) {
+                    consecutiveCrashes++
+                    lastRestartMs = System.currentTimeMillis()
+                    notifyRestart()
+                    ShizukuReceiverStarter.start(applicationContext)
+                    Log.d(TAG, "Watchdog: cooldown-deferred restart #$consecutiveCrashes triggered")
+                }
+            }
         }
     }
 
@@ -155,6 +176,8 @@ class WatchdogService : Service() {
     override fun onDestroy() {
         Shizuku.removeBinderReceivedListener(binderReceivedListener)
         Shizuku.removeBinderDeadListener(binderDeadListener)
+        stabilityJob?.cancel()
+        cooldownRetryJob?.cancel()
         scope.cancel()
         running.set(false)
         if (intentionalStop) {
@@ -232,6 +255,8 @@ class WatchdogService : Service() {
         private const val NOTIFICATION_ID_RUNNING = 1001
         private const val NOTIFICATION_ID_CRASH = 1002
         private const val ACTION_STOP_SERVICE = "action.stop_service"
+        private const val STABILITY_WINDOW_MS = 60_000L
+        private const val RESTART_GRACE_MS = 1_500L
         private const val BASE_COOLDOWN_MS = 5_000L
         private const val MAX_COOLDOWN_MS = 300_000L
 
