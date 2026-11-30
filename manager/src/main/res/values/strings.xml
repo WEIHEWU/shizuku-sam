@@ -1602,7 +1602,7 @@
     <string name="apps_empty_search_subtitle">Try a different search keyword</string>
     <string name="apps_empty_tab_subtitle">Switch tabs above or enable \"Show system apps\"</string>
     <string name="settings_header_subtitle">Configure boot auto-start, watchdog, wireless debugging, glass theme, and language</string>
-    <string name="settings_start_on_boot_subtitle">Automatically start Shizuku after reboot using the stock Shizuku-Next pipeline</string>
+    <string name="settings_start_on_boot_subtitle">Automatically restore Shizuku service after device reboot (set default start method to Wireless or Root)</string>
     <string name="settings_tcp_port_current">Current port: %1$s</string>
     <string name="settings_check_update_title">Check for updates</string>
     <string name="settings_check_update_checking_subtitle">Checking latest GitHub Release...</string>

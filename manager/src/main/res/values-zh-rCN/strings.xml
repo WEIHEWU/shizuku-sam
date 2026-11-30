@@ -1495,7 +1495,7 @@
     <string name="apps_empty_search_subtitle">请尝试更换搜索关键词</string>
     <string name="apps_empty_tab_subtitle">可切换上方分类或开启「显示系统应用」</string>
     <string name="settings_header_subtitle">管理开机自启、看门狗守护、无线调试参数、深浅色液态玻璃外观与多语言偏好</string>
-    <string name="settings_start_on_boot_subtitle">设备重启解锁后由原生 Shizuku-Next 链路自动启动服务</string>
+    <string name="settings_start_on_boot_subtitle">设备重启后自动恢复 Shizuku 特权服务（请将默认启动方式设为「无线」或「Root」）</string>
     <string name="settings_tcp_port_current">当前端口：%1$s</string>
     <string name="settings_check_update_title">检查更新</string>
     <string name="settings_check_update_checking_subtitle">正在从 GitHub Release 检查最新版本...</string>

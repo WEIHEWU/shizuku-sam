@@ -3,6 +3,7 @@
 package moe.shizuku.manager.ui.screen
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -57,6 +58,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.topjohnwu.superuser.Shell
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import moe.shizuku.manager.BuildConfig
@@ -75,6 +77,7 @@ import moe.shizuku.manager.maxhz.GroupHeaderWithToggle
 import moe.shizuku.manager.maxhz.SectionHeader
 import moe.shizuku.manager.maxhz.StatusTile
 import moe.shizuku.manager.receiver.ShizukuReceiverStarter
+import moe.shizuku.manager.service.WatchdogGuard
 import moe.shizuku.manager.start.StartFailureKind
 import moe.shizuku.manager.start.StartMethodGuard
 import moe.shizuku.manager.start.StartStatus
@@ -127,13 +130,14 @@ fun HomeScreen(bottomPadding: Dp) {
     var permissionWarningDismissed by remember { mutableStateOf<PermissionOwnership?>(null) }
     var rooted by remember { mutableStateOf(false) }
     var adbRootSupported by remember { mutableStateOf(false) }
-    var startMethod by remember { mutableStateOf(ShizukuSettings.getStartMethod()) }
+    var startMethod by remember { mutableStateOf(migrateStartMethodIfNeeded()) }
     val wirelessSupported = remember { StartMethodGuard.supportsWirelessDebugging() }
     var developerOptionsOn by remember { mutableStateOf(context.isDeveloperOptionsEnabled()) }
     val startStatus by StartStatusReporter.status.collectAsState()
 
     var headerExpanded by remember { mutableStateOf(false) }
     var launchGroupExpanded by remember { mutableStateOf(false) }
+    var isRestartStopping by remember { mutableStateOf(false) }
 
     LaunchedEffect(startStatus) {
         if ((startStatus as? StartStatus.Failed)?.kind == StartFailureKind.PAIRING) {
@@ -181,13 +185,17 @@ fun HomeScreen(bottomPadding: Dp) {
     }
 
     suspend fun refresh() {
-        ShizukuStateMachine.update()
-        running = ShizukuStateMachine.isRunning()
+        val configuredMethod = migrateStartMethodIfNeeded()
+        startMethod = configuredMethod
+        if (!isRestartStopping) {
+            ShizukuStateMachine.update()
+            running = ShizukuStateMachine.isRunning()
+        }
         batteryIgnored = SettingsHelper.isIgnoringBatteryOptimizations(context)
         developerOptionsOn = context.isDeveloperOptionsEnabled()
-        if (running) {
+        if (running && !isRestartStopping) {
             StartStatusReporter.clear()
-        } else {
+        } else if (!running) {
             val status = StartStatusReporter.status.value
             if (status is StartStatus.Failed &&
                 !status.kind.stillInTheWay(
@@ -202,10 +210,86 @@ fun HomeScreen(bottomPadding: Dp) {
         }
 
         withContext(Dispatchers.IO) {
-            uid = if (running) runCatching { Shizuku.getUid() }.getOrDefault(-1) else -1
-            startMethod = StartMethodGuard.resolve()
-            rooted = runCatching { EnvironmentUtils.isRooted() }.getOrDefault(false)
+            uid = if (running && !isRestartStopping) runCatching { Shizuku.getUid() }.getOrDefault(-1) else -1
+            rooted = if (configuredMethod == ShizukuSettings.StartMethod.ROOT) {
+                probeAndWarmRootShell()
+            } else {
+                Shell.getCachedShell()?.isRoot == true
+            }
             adbRootSupported = AdbRoot.isSupported()
+        }
+    }
+
+    fun triggerStartOrRestart(
+        explicitMethod: Int? = null,
+        isRestart: Boolean = false,
+        reason: String
+    ) {
+        scope.launch {
+            val effectiveMethod = explicitMethod ?: migrateStartMethodIfNeeded()
+            if (effectiveMethod == ShizukuSettings.StartMethod.ROOT) {
+                val hasRoot = probeAndWarmRootShell()
+                if (!hasRoot) {
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.home_root_not_granted_toast),
+                        Toast.LENGTH_LONG
+                    ).show()
+                    StartStatusReporter.failed(context.getString(R.string.start_with_root_failed))
+                    return@launch
+                }
+            }
+            startWithRequiredPermissions(effectiveMethod) {
+                scope.launch {
+                    val needStopFirst = isRestart ||
+                        ShizukuStateMachine.isRunning() ||
+                        withContext(Dispatchers.IO) {
+                            runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+                        }
+                    if (needStopFirst) {
+                        isRestartStopping = true
+                        WatchdogGuard.expectDeath()
+                        StartStatusReporter.starting()
+                        ShizukuStateMachine.set(ShizukuStateMachine.State.STARTING)
+                        running = false
+                        withContext(Dispatchers.IO) {
+                            if (runCatching { Shizuku.pingBinder() }.getOrDefault(false)) {
+                                runCatching { Shizuku.exit() }
+                                var waited = 0L
+                                while (runCatching { Shizuku.pingBinder() }.getOrDefault(false) && waited < 2500L) {
+                                    delay(50L)
+                                    waited += 50L
+                                }
+                                delay(150L)
+                            }
+                            if (effectiveMethod == ShizukuSettings.StartMethod.ROOT) {
+                                probeAndWarmRootShell()
+                            }
+                        }
+                        isRestartStopping = false
+                    } else if (effectiveMethod == ShizukuSettings.StartMethod.ROOT) {
+                        probeAndWarmRootShell()
+                    }
+                    ShizukuReceiverStarter.start(
+                        context,
+                        forceStart = true,
+                        userInitiated = true,
+                        startMethod = effectiveMethod,
+                        reason = reason
+                    )
+                    if (effectiveMethod == ShizukuSettings.StartMethod.ROOT) {
+                        withContext(Dispatchers.IO) {
+                            var waited = 0L
+                            while (!runCatching { Shizuku.pingBinder() }.getOrDefault(false) && waited < 8000L) {
+                                delay(150L)
+                                waited += 150L
+                            }
+                        }
+                        ShizukuStateMachine.update()
+                        refresh()
+                    }
+                }
+            }
         }
     }
 
@@ -219,8 +303,22 @@ fun HomeScreen(bottomPadding: Dp) {
         val listener: (ShizukuStateMachine.State) -> Unit = {
             scope.launch { refresh() }
         }
+        val prefs = ShizukuSettings.getPreferences()
+        val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == ShizukuSettings.Keys.KEY_START_METHOD ||
+                key == ShizukuSettings.Keys.KEY_RUNNING_START_METHOD ||
+                key == ShizukuSettings.Keys.KEY_FORCE_WIRELESS_DEBUGGING
+            ) {
+                startMethod = migrateStartMethodIfNeeded()
+                scope.launch { refresh() }
+            }
+        }
         ShizukuStateMachine.addListener(listener)
-        onDispose { ShizukuStateMachine.removeListener(listener) }
+        prefs.registerOnSharedPreferenceChangeListener(prefListener)
+        onDispose {
+            ShizukuStateMachine.removeListener(listener)
+            prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
+        }
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -596,9 +694,11 @@ fun HomeScreen(bottomPadding: Dp) {
                                 enabled = !starting,
                                 modifier = Modifier.fillMaxWidth(),
                                 onClick = {
-                                    startWithRequiredPermissions(ShizukuSettings.getStartMethod()) {
-                                        ShizukuReceiverStarter.start(context, userInitiated = true, reason = "home-start")
-                                    }
+                                    triggerStartOrRestart(
+                                        explicitMethod = null,
+                                        isRestart = false,
+                                        reason = "home-start"
+                                    )
                                 }
                             )
                             if (starting) {
@@ -622,14 +722,11 @@ fun HomeScreen(bottomPadding: Dp) {
                                     style = GlassButtonStyle.Prominent(primaryColor),
                                     modifier = Modifier.weight(1f),
                                     onClick = {
-                                        startWithRequiredPermissions(ShizukuSettings.getStartMethod()) {
-                                            ShizukuReceiverStarter.start(
-                                                context,
-                                                forceStart = true,
-                                                userInitiated = true,
-                                                reason = "home-restart"
-                                            )
-                                        }
+                                        triggerStartOrRestart(
+                                            explicitMethod = null,
+                                            isRestart = true,
+                                            reason = "home-restart"
+                                        )
                                     }
                                 )
                                 GlassPillButton(
@@ -720,30 +817,11 @@ fun HomeScreen(bottomPadding: Dp) {
                         enabled = !running,
                         groupExpanded = launchGroupExpanded,
                         onClick = {
-                            scope.launch {
-                                val hasRoot = withContext(Dispatchers.IO) {
-                                    Shell.getCachedShell()?.let { cached ->
-                                        if (!cached.isRoot) runCatching { cached.close() }
-                                    }
-                                    runCatching { Shell.getShell().isRoot }.getOrDefault(false) ||
-                                        AdbRoot.isSupported()
-                                }
-                                if (!hasRoot) {
-                                    Toast.makeText(
-                                        context,
-                                        context.getString(R.string.home_root_not_granted_toast),
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                    StartStatusReporter.failed(context.getString(R.string.start_with_root_failed))
-                                    return@launch
-                                }
-                                ShizukuReceiverStarter.start(
-                                    context,
-                                    userInitiated = true,
-                                    startMethod = ShizukuSettings.StartMethod.ROOT,
-                                    reason = "home-root"
-                                )
-                            }
+                            triggerStartOrRestart(
+                                explicitMethod = ShizukuSettings.StartMethod.ROOT,
+                                isRestart = false,
+                                reason = "home-root"
+                            )
                         }
                     )
                     AdbActionRow(
@@ -850,6 +928,30 @@ fun HomeScreen(bottomPadding: Dp) {
 }
 
 private const val TAG = "StartStatus"
+
+@ShizukuSettings.StartMethod
+private fun migrateStartMethodIfNeeded(): Int {
+    val current = ShizukuSettings.getStartMethod()
+    if (current != ShizukuSettings.StartMethod.SYSTEM) return current
+    val runningAsRoot = ShizukuStateMachine.isRunning() &&
+        runCatching { Shizuku.getUid() == 0 }.getOrDefault(false)
+    val cachedRoot = Shell.getCachedShell()?.isRoot == true
+    val migrated = when {
+        runningAsRoot || cachedRoot -> ShizukuSettings.StartMethod.ROOT
+        StartMethodGuard.supportsWirelessDebugging() -> ShizukuSettings.StartMethod.WIRELESS
+        else -> ShizukuSettings.StartMethod.USB
+    }
+    ShizukuSettings.setStartMethod(migrated)
+    return migrated
+}
+
+private suspend fun probeAndWarmRootShell(): Boolean = withContext(Dispatchers.IO) {
+    Shell.getCachedShell()?.let { cached ->
+        if (!cached.isRoot) runCatching { cached.close() }
+    }
+    runCatching { Shell.getShell().isRoot }.getOrDefault(false) ||
+        AdbRoot.isSupported()
+}
 
 private fun transportLabel(context: Context, uid: Int): String = when {
     uid == 0 -> context.getString(R.string.start_method_root)

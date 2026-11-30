@@ -1,6 +1,7 @@
 package moe.shizuku.manager.ui.screen
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.Build
 import android.widget.Toast
 import androidx.annotation.StringRes
@@ -20,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -142,7 +144,7 @@ fun SettingsScreen(
     var startOnBoot by remember { mutableStateOf(ShizukuSettings.getStartOnBoot(context)) }
     var watchdog by remember { mutableStateOf(ShizukuSettings.getWatchdog()) }
     var autoDisableWireless by remember { mutableStateOf(ShizukuSettings.getAutoDisableWirelessDebugging()) }
-    var startMethod by remember { mutableStateOf(ShizukuSettings.getStartMethod()) }
+    var startMethod by remember { mutableStateOf(migrateStartMethodIfNeeded()) }
     val wirelessSupported = remember { StartMethodGuard.supportsWirelessDebugging() }
     var waitForWifi by remember { mutableStateOf(ShizukuSettings.getWaitForWifi()) }
     var forceWireless by remember { mutableStateOf(ShizukuSettings.getForceWirelessDebugging()) }
@@ -273,17 +275,45 @@ fun SettingsScreen(
         }
     }
 
+    DisposableEffect(Unit) {
+        val prefs = ShizukuSettings.getPreferences()
+        val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            when (key) {
+                ShizukuSettings.Keys.KEY_START_METHOD -> {
+                    startMethod = migrateStartMethodIfNeeded()
+                }
+                ShizukuSettings.Keys.KEY_FORCE_WIRELESS_DEBUGGING -> {
+                    forceWireless = ShizukuSettings.getForceWirelessDebugging()
+                }
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(prefListener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(prefListener) }
+    }
+
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         AppLocale.reconcile(context)
         language = ShizukuSettings.getLanguageTag()
         writeSecureSettings = context.canWriteSecureSettings()
+        startMethod = migrateStartMethodIfNeeded()
+        forceWireless = ShizukuSettings.getForceWirelessDebugging()
     }
 
     LaunchedEffect(Unit) {
+        val currentMethod = migrateStartMethodIfNeeded()
+        startMethod = currentMethod
+        forceWireless = ShizukuSettings.getForceWirelessDebugging()
         rootAvailable = withContext(Dispatchers.IO) {
-            StartMethodGuard.isAvailable(ShizukuSettings.StartMethod.ROOT)
+            if (currentMethod == ShizukuSettings.StartMethod.ROOT) {
+                Shell.getCachedShell()?.let { cached ->
+                    if (!cached.isRoot) runCatching { cached.close() }
+                }
+                runCatching { Shell.getShell().isRoot }.getOrDefault(false) ||
+                    AdbRoot.isSupported()
+            } else {
+                Shell.getCachedShell()?.isRoot == true || AdbRoot.isSupported()
+            }
         }
-        startMethod = ShizukuSettings.getStartMethod()
     }
 
     val listState = rememberLazyListState()
@@ -1108,28 +1138,36 @@ fun SettingsScreen(
     }
 
     if (startMethodDialog) {
+        val selectedDialogMethod =
+            if (startMethod == ShizukuSettings.StartMethod.WIRELESS_NO_NETWORK) {
+                ShizukuSettings.StartMethod.WIRELESS
+            } else {
+                startMethod
+            }
         GlassChoiceDialog(
             title = stringResource(R.string.settings_start_method),
             options = buildList {
                 if (wirelessSupported) {
                     add(ShizukuSettings.StartMethod.WIRELESS.toString() to stringResource(R.string.start_method_wireless))
                 }
-                add(ShizukuSettings.StartMethod.USB.toString() to stringResource(R.string.start_method_usb))
-                add(ShizukuSettings.StartMethod.SYSTEM.toString() to stringResource(R.string.start_method_system))
                 add(ShizukuSettings.StartMethod.ROOT.toString() to stringResource(R.string.start_method_root))
-                if (wirelessSupported && forceWireless) {
-                    add(ShizukuSettings.StartMethod.WIRELESS_NO_NETWORK.toString() to stringResource(R.string.start_method_wireless_no_network))
-                }
+                add(ShizukuSettings.StartMethod.USB.toString() to stringResource(R.string.start_method_usb))
             },
-            selected = startMethod.toString(),
+            selected = selectedDialogMethod.toString(),
             isDark = effectiveDark,
             onDismiss = { startMethodDialog = false },
             onSelect = {
-                val value = it.toIntOrNull() ?: ShizukuSettings.StartMethod.USB
-                ShizukuSettings.setStartMethod(value)
-                startMethod = value
+                val chosen = it.toIntOrNull() ?: ShizukuSettings.StartMethod.USB
+                val persisted =
+                    if (chosen == ShizukuSettings.StartMethod.WIRELESS && wirelessSupported && forceWireless) {
+                        ShizukuSettings.StartMethod.WIRELESS_NO_NETWORK
+                    } else {
+                        chosen
+                    }
+                ShizukuSettings.setStartMethod(persisted)
+                startMethod = persisted
                 startMethodDialog = false
-                if (value == ShizukuSettings.StartMethod.ROOT) {
+                if (persisted == ShizukuSettings.StartMethod.ROOT) {
                     scope.launch {
                         val hasRoot = withContext(Dispatchers.IO) {
                             Shell.getCachedShell()?.let { cached ->
@@ -1219,3 +1257,19 @@ private fun closePortMessage(context: Context, outcome: AdbStarter.CloseOutcome)
 
 private fun needsBatteryPrompt(context: Context): Boolean =
     !EnvironmentUtils.isTelevision() && !SettingsHelper.isIgnoringBatteryOptimizations(context)
+
+@ShizukuSettings.StartMethod
+private fun migrateStartMethodIfNeeded(): Int {
+    val current = ShizukuSettings.getStartMethod()
+    if (current != ShizukuSettings.StartMethod.SYSTEM) return current
+    val runningAsRoot = ShizukuStateMachine.isRunning() &&
+        runCatching { rikka.shizuku.Shizuku.getUid() == 0 }.getOrDefault(false)
+    val cachedRoot = Shell.getCachedShell()?.isRoot == true
+    val migrated = when {
+        runningAsRoot || cachedRoot -> ShizukuSettings.StartMethod.ROOT
+        StartMethodGuard.supportsWirelessDebugging() -> ShizukuSettings.StartMethod.WIRELESS
+        else -> ShizukuSettings.StartMethod.USB
+    }
+    ShizukuSettings.setStartMethod(migrated)
+    return migrated
+}

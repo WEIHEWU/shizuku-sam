@@ -1318,7 +1318,7 @@
     <string name="apps_empty_search_subtitle">請嘗試更換搜尋關鍵字</string>
     <string name="apps_empty_tab_subtitle">可切換上方分類或開啟「顯示系統應用」</string>
     <string name="settings_header_subtitle">管理開機自啟、看門狗守護、無線偵錯參數、深淺色液態玻璃外觀與多語言偏好</string>
-    <string name="settings_start_on_boot_subtitle">裝置重啟解鎖後由原生 Shizuku-Next 鏈路自動啟動服務</string>
+    <string name="settings_start_on_boot_subtitle">裝置重新啟動後自動恢復 Shizuku 特權服務（請將預設啟動方式設為「無線」或「Root」）</string>
     <string name="settings_tcp_port_current">目前連接埠：%1$s</string>
     <string name="settings_check_update_title">檢查更新</string>
     <string name="settings_check_update_checking_subtitle">正在從 GitHub Release 檢查最新版本...</string>
