@@ -15,6 +15,7 @@ import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import moe.shizuku.manager.BuildConfig
+import moe.shizuku.manager.R
 import moe.shizuku.manager.ShizukuSettings
 import org.json.JSONObject
 import java.io.File
@@ -24,7 +25,8 @@ import java.net.URL
 /**
  * 轻量化 GitHub Release 应用内检查更新与下载安装器。
  * - 零第三方网络/序列化大依赖：仅使用原生 HttpURLConnection + org.json.JSONObject + 系统 DownloadManager。
- * - 绝不触碰 Shizuku 核心启动与保活目录。
+ * - 手机端匹配 APK 资产时显式排除 watch 包，防止后续串包。
+ * - 所有 UI 文案与 Toast 均使用调用方传入的带当前 Locale 的 Context 解析。
  */
 object AppUpdater {
 
@@ -79,16 +81,17 @@ object AppUpdater {
 
     fun currentVersionName(): String = BuildConfig.VERSION_NAME.removePrefix("v").removePrefix("V")
 
-    suspend fun checkForUpdate(): Result<ReleaseInfo?> = withContext(Dispatchers.IO) {
+    suspend fun checkForUpdate(context: Context): Result<ReleaseInfo?> = withContext(Dispatchers.IO) {
         runCatching {
-            val jsonText = httpGetText(API_LATEST_RELEASE)
+            val defaultChangelog = context.getString(R.string.update_default_changelog)
+            val jsonText = httpGetText(context, API_LATEST_RELEASE)
             val json = JSONObject(jsonText)
             val rawTag = json.optString("tag_name", "").trim()
             if (rawTag.isEmpty()) return@runCatching null
 
             val versionName = rawTag.removePrefix("v").removePrefix("V")
             val title = json.optString("name", rawTag).ifBlank { "Shizuku Sam v$versionName" }
-            val body = json.optString("body", "").trim().ifBlank { "性能优化与问题修复。" }
+            val body = json.optString("body", "").trim().ifBlank { defaultChangelog }
             val htmlUrl = json.optString("html_url", RELEASES_PAGE_URL).ifBlank { RELEASES_PAGE_URL }
 
             var downloadUrl = ""
@@ -99,7 +102,10 @@ object AppUpdater {
                     val asset = assets.optJSONObject(i) ?: continue
                     val name = asset.optString("name", "")
                     val url = asset.optString("browser_download_url", "")
-                    if (name.endsWith(".apk", ignoreCase = true) && url.isNotEmpty()) {
+                    if (name.endsWith(".apk", ignoreCase = true) &&
+                        !name.contains("watch", ignoreCase = true) &&
+                        url.isNotEmpty()
+                    ) {
                         downloadUrl = url
                         assetSize = asset.optLong("size", 0L)
                         break
@@ -115,7 +121,7 @@ object AppUpdater {
                     tagName = rawTag,
                     versionName = versionName,
                     title = title,
-                    changelog = formatChangelog(body),
+                    changelog = formatChangelog(body, defaultChangelog),
                     downloadUrl = downloadUrl,
                     assetSize = assetSize,
                     htmlUrl = htmlUrl
@@ -126,7 +132,7 @@ object AppUpdater {
         }
     }
 
-    private fun httpGetText(urlStr: String): String {
+    private fun httpGetText(context: Context, urlStr: String): String {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = TIMEOUT_MS
@@ -138,7 +144,7 @@ object AppUpdater {
         try {
             val code = conn.responseCode
             if (code !in 200..299) {
-                throw IllegalStateException("GitHub API 响应异常 (HTTP $code)")
+                throw IllegalStateException(context.getString(R.string.update_api_error, code))
             }
             return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } finally {
@@ -146,9 +152,6 @@ object AppUpdater {
         }
     }
 
-    /**
-     * 按数字段对比远程与本地版本号（忽略前缀 v/V 与后缀如 -next）。
-     */
     fun isNewerVersion(remoteVersionName: String, localVersionName: String): Boolean {
         val remoteClean = remoteVersionName.trim().removePrefix("v").removePrefix("V")
         val localClean = localVersionName.trim().removePrefix("v").removePrefix("V")
@@ -170,7 +173,7 @@ object AppUpdater {
         return core.split('.').mapNotNull { it.toIntOrNull() }
     }
 
-    private fun formatChangelog(raw: String): String {
+    private fun formatChangelog(raw: String, fallback: String): String {
         return raw.lines()
             .filterNot { line ->
                 val trimmed = line.trim()
@@ -181,7 +184,7 @@ object AppUpdater {
                     .replace("**", "")
             }
             .trim()
-            .ifBlank { "性能优化与问题修复。" }
+            .ifBlank { fallback }
     }
 
     fun formatBytes(bytes: Long): String {
@@ -190,9 +193,6 @@ object AppUpdater {
         return String.format("%.1f MB", mb)
     }
 
-    /**
-     * 使用系统 DownloadManager 将更新包下载到应用外部下载目录，下载完成后自动通过 FileProvider 拉起系统安装器。
-     */
     fun enqueueDownloadAndInstall(
         context: Context,
         release: ReleaseInfo,
@@ -201,28 +201,31 @@ object AppUpdater {
         val appContext = context.applicationContext
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val canInstall = runCatching { appContext.packageManager.canRequestPackageInstalls() }.getOrDefault(true)
+            val canInstall = runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(true)
             if (!canInstall) {
-                Toast.makeText(appContext, "请先允许「安装未知应用」权限，授权后再次点击下载安装", Toast.LENGTH_LONG).show()
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.update_install_permission_toast),
+                    Toast.LENGTH_LONG
+                ).show()
                 val permIntent = Intent(
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:${appContext.packageName}")
+                    Uri.parse("package:${context.packageName}")
                 ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                runCatching { appContext.startActivity(permIntent) }
+                runCatching { context.startActivity(permIntent) }
                 return
             }
         }
 
-        val downloadsDir = appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+        val downloadsDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
         if (downloadsDir == null) {
-            onStatusChanged(false, "无法访问外部下载目录，请点击「浏览器打开」手动下载")
+            onStatusChanged(false, context.getString(R.string.update_no_external_dir))
             return
         }
         if (!downloadsDir.exists()) {
             downloadsDir.mkdirs()
         }
 
-        // 清理旧版本 APK 残留
         downloadsDir.listFiles()?.forEach { file ->
             if (file.name.startsWith("Shizuku-Sam-") && file.name.endsWith(".apk")) {
                 file.delete()
@@ -232,28 +235,39 @@ object AppUpdater {
         val fileName = "Shizuku-Sam-v${release.versionName}.apk"
         val destFile = File(downloadsDir, fileName)
 
-        val dm = appContext.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
         if (dm == null) {
-            onStatusChanged(false, "系统下载服务不可用，请使用「浏览器打开」")
+            onStatusChanged(false, context.getString(R.string.update_no_download_manager))
             return
         }
 
         val request = DownloadManager.Request(Uri.parse(release.downloadUrl)).apply {
             setTitle("Shizuku Sam v${release.versionName}")
-            setDescription("正在下载安装包...")
+            setDescription(context.getString(R.string.update_notification_desc))
             setMimeType("application/vnd.android.package-archive")
             setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            setDestinationInExternalFilesDir(appContext, Environment.DIRECTORY_DOWNLOADS, fileName)
+            setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, fileName)
         }
 
         val downloadId = try {
             dm.enqueue(request)
         } catch (e: Throwable) {
-            onStatusChanged(false, "创建下载任务失败：${e.localizedMessage ?: "未知错误"}")
+            onStatusChanged(
+                false,
+                context.getString(
+                    R.string.update_enqueue_failed,
+                    e.localizedMessage ?: context.getString(R.string.update_unknown_error)
+                )
+            )
             return
         }
 
-        onStatusChanged(true, "已交由系统下载管理器后台下载，完成后将自动拉起安装器...")
+        val completedMsg = context.getString(R.string.update_completed_installing)
+        val failedStatusMsg = context.getString(R.string.update_failed_status)
+        val failedToastMsg = context.getString(R.string.update_failed_toast)
+        val launchFailedFmt = context.getString(R.string.update_installer_launch_failed, "%s")
+
+        onStatusChanged(true, context.getString(R.string.update_enqueued_status))
 
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context, intent: Intent) {
@@ -276,11 +290,11 @@ object AppUpdater {
                 }
 
                 if (success && destFile.exists() && destFile.length() > 100_000L) {
-                    onStatusChanged(false, "下载完成，正在拉起系统安装器...")
-                    installApk(appContext, destFile)
+                    onStatusChanged(false, completedMsg)
+                    installApk(appContext, destFile, launchFailedFmt)
                 } else {
-                    onStatusChanged(false, "下载失败或文件不完整，请尝试「浏览器打开」手动下载")
-                    Toast.makeText(appContext, "更新包下载失败，请尝试浏览器下载", Toast.LENGTH_LONG).show()
+                    onStatusChanged(false, failedStatusMsg)
+                    Toast.makeText(appContext, failedToastMsg, Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -293,7 +307,7 @@ object AppUpdater {
         )
     }
 
-    fun installApk(context: Context, apkFile: File) {
+    fun installApk(context: Context, apkFile: File, launchFailedFmt: String? = null) {
         val apkUri = FileProvider.getUriForFile(
             context,
             "${context.packageName}.fileprovider",
@@ -306,8 +320,13 @@ object AppUpdater {
         }
         runCatching {
             context.startActivity(installIntent)
-        }.onFailure {
-            Toast.makeText(context, "无法拉起系统安装器：${it.localizedMessage ?: ""}", Toast.LENGTH_LONG).show()
+        }.onFailure { err ->
+            val msg = if (launchFailedFmt != null) {
+                String.format(launchFailedFmt, err.localizedMessage ?: "")
+            } else {
+                context.getString(R.string.update_installer_launch_failed, err.localizedMessage ?: "")
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
         }
     }
 }

@@ -157,7 +157,7 @@ private fun MainTabs(pagerState: PagerState) {
         warmUp = true
         if (AppUpdater.shouldPerformAutoCheck()) {
             AppUpdater.markAutoCheckPerformed()
-            AppUpdater.checkForUpdate().onSuccess { release ->
+            AppUpdater.checkForUpdate(context).onSuccess { release ->
                 if (release != null) {
                     pendingRelease = release
                 }

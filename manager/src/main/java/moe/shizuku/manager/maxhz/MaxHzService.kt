@@ -139,10 +139,10 @@ class MaxHzService : Service() {
             val importance = if (showNotification) NotificationManager.IMPORTANCE_LOW else NotificationManager.IMPORTANCE_MIN
             val channel = NotificationChannel(
                 NOTIFICATION_CHANNEL_ID,
-                "MaxHz 后台服务",
+                getString(R.string.maxhz_service_channel_name),
                 importance
             ).apply {
-                description = "保持已启用的刷新率、待机护栏和电量调度规则"
+                description = getString(R.string.maxhz_service_channel_desc)
                 setShowBadge(false)
                 setSound(null, null)
             }
@@ -205,8 +205,8 @@ class MaxHzService : Service() {
         }
         return builder
             .setSmallIcon(R.drawable.ic_system_icon)
-            .setContentTitle("MaxHz 后台服务运行中")
-            .setContentText("用于已启用的刷新率、待机护栏和电量规则。")
+            .setContentTitle(getString(R.string.maxhz_service_notif_title))
+            .setContentText(getString(R.string.maxhz_service_notif_text))
             .setContentIntent(pendingIntent)
             .setOngoing(true)
             .setShowWhen(false)

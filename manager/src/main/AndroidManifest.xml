@@ -229,7 +229,7 @@
             android:name=".maxhz.OutdoorModeTileService"
             android:exported="true"
             android:icon="@drawable/ic_maxhz_sun_24"
-            android:label="户外模式"
+            android:label="@string/maxhz_tile_outdoor_label"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
@@ -246,7 +246,7 @@
             android:name=".maxhz.GameModeTileService"
             android:exported="true"
             android:icon="@drawable/ic_maxhz_speed_24"
-            android:label="游戏模式"
+            android:label="@string/maxhz_tile_game_label"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />

@@ -1,5 +1,7 @@
 package moe.shizuku.manager.utils
 
+import moe.shizuku.manager.R
+
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.app.Activity
@@ -238,7 +240,7 @@ object AccessibilityHelper {
                 if (success) {
                     Toast.makeText(
                         activity,
-                        "已通过特权通道静默激活无障碍服务",
+                        activity.getString(R.string.maxhz_a11y_silent_enabled),
                         Toast.LENGTH_SHORT
                     ).show()
                     onActivated()
@@ -430,7 +432,7 @@ object AccessibilityHelper {
                     context.startActivity(intent)
                     Toast.makeText(
                         context,
-                        "请在「已安装的应用程序」中找到 $serviceLabel 并开启无障碍服务",
+                        context.getString(R.string.maxhz_a11y_find_in_installed, serviceLabel),
                         Toast.LENGTH_LONG
                     ).show()
                     return true
@@ -445,7 +447,7 @@ object AccessibilityHelper {
             context.startActivity(fallback)
             Toast.makeText(
                 context,
-                "请在「已安装的应用程序」中找到 $serviceLabel 并开启无障碍服务",
+                context.getString(R.string.maxhz_a11y_find_in_installed, serviceLabel),
                 Toast.LENGTH_LONG
             ).show()
             true
@@ -476,7 +478,7 @@ object AccessibilityHelper {
                     if (success) {
                         Toast.makeText(
                             context,
-                            "已通过特权通道静默激活无障碍服务",
+                            context.getString(R.string.maxhz_a11y_silent_enabled),
                             Toast.LENGTH_SHORT
                         ).show()
                     } else {
@@ -503,9 +505,9 @@ object AccessibilityHelper {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
-            Toast.makeText(context, "请点击右上角 ⋮ 菜单选择「允许受限设置」", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, context.getString(R.string.maxhz_a11y_restricted_menu_toast), Toast.LENGTH_LONG).show()
         } catch (_: Exception) {
-            Toast.makeText(context, "无法打开应用详情设置", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, context.getString(R.string.maxhz_a11y_app_details_error_toast), Toast.LENGTH_SHORT).show()
         }
     }
 }

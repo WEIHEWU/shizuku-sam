@@ -237,9 +237,9 @@ fun AppsScreen(
             SectionHeader(
                 title = stringResource(R.string.tab_apps),
                 subtitle = if (running) {
-                    "已授权 $grantedCount 个应用 · 点击开关即可授予或撤销 Shizuku 特权"
+                    stringResource(R.string.apps_header_subtitle_running, grantedCount)
                 } else {
-                    "启动 Shizuku 服务后即可管理各应用的特权授权"
+                    stringResource(R.string.apps_header_subtitle_stopped)
                 },
                 isDark = effectiveDark,
                 primaryColor = primaryColor,
@@ -269,7 +269,7 @@ fun AppsScreen(
                             color = MiuixTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Shizuku 服务未运行，无法读取或修改应用授权列表",
+                            text = stringResource(R.string.apps_stopped_hint),
                             fontSize = 12.5.sp,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                         )
@@ -357,9 +357,9 @@ fun AppsScreen(
 
                         // 3 档基础切换：全部 / 已授权 / 未授权
                         val tabItems = listOf(
-                            Triple(AppAuthTab.ALL, "全部", allCount),
-                            Triple(AppAuthTab.GRANTED, "已授权", grantedCount),
-                            Triple(AppAuthTab.UNGRANTED, "未授权", ungrantedCount)
+                            Triple(AppAuthTab.ALL, stringResource(R.string.apps_tab_all), allCount),
+                            Triple(AppAuthTab.GRANTED, stringResource(R.string.apps_tab_granted), grantedCount),
+                            Triple(AppAuthTab.UNGRANTED, stringResource(R.string.apps_tab_ungranted), ungrantedCount)
                         )
                         Row(
                             modifier = Modifier
@@ -413,8 +413,8 @@ fun AppsScreen(
                         isDark = effectiveDark,
                         icon = painterResource(R.drawable.ic_maxhz_apps_24),
                         iconTint = primaryColor,
-                        title = "显示系统应用",
-                        subtitle = "默认仅显示用户应用及已授权的系统应用",
+                        title = stringResource(R.string.apps_show_system_title),
+                        subtitle = stringResource(R.string.apps_show_system_subtitle),
                         checked = showSystemApps,
                         groupExpanded = headerExpanded,
                         onCheckedChange = { showSystemApps = it }
@@ -448,13 +448,19 @@ fun AppsScreen(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = if (query.isNotBlank()) "没有匹配的应用" else "当前分类下暂无应用",
+                                text = stringResource(
+                                    if (query.isNotBlank()) R.string.apps_empty_search_title
+                                    else R.string.apps_empty_tab_title
+                                ),
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MiuixTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = if (query.isNotBlank()) "请尝试更换搜索关键词" else "可切换上方分类或开启「显示系统应用」",
+                                text = stringResource(
+                                    if (query.isNotBlank()) R.string.apps_empty_search_subtitle
+                                    else R.string.apps_empty_tab_subtitle
+                                ),
                                 fontSize = 12.sp,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                             )

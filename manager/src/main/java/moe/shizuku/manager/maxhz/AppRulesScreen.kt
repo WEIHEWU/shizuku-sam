@@ -73,18 +73,19 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 private data class RefreshPreset(
-    val title: String,
-    val subtitle: String,
+    val titleRes: Int,
+    val subtitleRes: Int?,
+    val subtitleLiteral: String = "",
     val adaptive: Boolean,
     val maxHz: Int,
     val minHz: Int
 )
 
 private val PRESETS = listOf(
-    RefreshPreset("日常自适应", "10~120Hz", adaptive = true, maxHz = 120, minHz = 10),
-    RefreshPreset("视频节能", "固定 60Hz", adaptive = false, maxHz = 60, minHz = 60),
-    RefreshPreset("阅读护眼", "10~60Hz", adaptive = true, maxHz = 60, minHz = 10),
-    RefreshPreset("游戏极速", "固定 120Hz", adaptive = false, maxHz = 120, minHz = 120)
+    RefreshPreset(R.string.maxhz_preset_daily, null, "10~120Hz", adaptive = true, maxHz = 120, minHz = 10),
+    RefreshPreset(R.string.maxhz_preset_video, R.string.maxhz_preset_video_sub, "", adaptive = false, maxHz = 60, minHz = 60),
+    RefreshPreset(R.string.maxhz_preset_reading, null, "10~60Hz", adaptive = true, maxHz = 60, minHz = 10),
+    RefreshPreset(R.string.maxhz_preset_gaming, R.string.maxhz_preset_gaming_sub, "", adaptive = false, maxHz = 120, minHz = 120)
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -143,7 +144,7 @@ fun AppRulesScreen(bottomPadding: Dp) {
             if (res.code == 0) {
                 Toast.makeText(context, successMsg, Toast.LENGTH_SHORT).show()
             } else {
-                val err = res.err.ifBlank { res.out }.ifBlank { "执行失败 (code=${res.code})" }
+                val err = res.err.ifBlank { res.out }.ifBlank { context.getString(R.string.maxhz_rules_exec_failed, res.code) }
                 Toast.makeText(context, err.take(120), Toast.LENGTH_LONG).show()
             }
         }
@@ -166,7 +167,7 @@ fun AppRulesScreen(bottomPadding: Dp) {
         item(key = "rules-header") {
             SectionHeader(
                 title = stringResource(R.string.tab_rules),
-                subtitle = "毫秒级无障碍前台感知，为不同应用独立指定最高/最低刷新率与 LTPO 策略",
+                subtitle = stringResource(R.string.maxhz_rules_header_subtitle),
                 isDark = effectiveDark,
                 primaryColor = primaryColor,
                 expanded = headerExpanded,
@@ -196,9 +197,9 @@ fun AppRulesScreen(bottomPadding: Dp) {
                     ) {
                         Text(
                             text = when {
-                                accessibilityAlive -> "即时切换引擎运行中"
-                                accessibilityEnabled -> "无障碍已勾选但需重连"
-                                else -> "即时切换引擎未开启"
+                                accessibilityAlive -> stringResource(R.string.maxhz_engine_running)
+                                accessibilityEnabled -> stringResource(R.string.maxhz_engine_rebind)
+                                else -> stringResource(R.string.maxhz_engine_stopped)
                             },
                             fontSize = 15.5.sp,
                             fontWeight = FontWeight.Bold,
@@ -217,7 +218,7 @@ fun AppRulesScreen(bottomPadding: Dp) {
                                 .padding(horizontal = 8.dp, vertical = 2.5.dp)
                         ) {
                             Text(
-                                text = if (accessibilityAlive) "已激活" else "待开启",
+                                text = stringResource(if (accessibilityAlive) R.string.maxhz_engine_badge_on else R.string.maxhz_engine_badge_off),
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = pillFg
@@ -225,14 +226,14 @@ fun AppRulesScreen(bottomPadding: Dp) {
                         }
                     }
                     Text(
-                        text = "实时感知前台切换，自动触发分应用刷新率规则与游戏自动高刷加速。",
+                        text = stringResource(R.string.maxhz_engine_desc),
                         fontSize = 12.sp,
                         lineHeight = 16.5.sp,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         GlassPillButton(
-                            text = if (accessibilityAlive) "重新校验" else "一键激活 / 前往开启",
+                            text = stringResource(if (accessibilityAlive) R.string.maxhz_engine_btn_recheck else R.string.maxhz_engine_btn_enable),
                             isDark = effectiveDark,
                             style = GlassButtonStyle.Prominent(primaryColor),
                             onClick = {
@@ -245,13 +246,13 @@ fun AppRulesScreen(bottomPadding: Dp) {
                         )
                         if (accessibilityAlive || accessibilityEnabled) {
                             GlassPillButton(
-                                text = "停用",
+                                text = stringResource(R.string.maxhz_engine_btn_disable),
                                 isDark = effectiveDark,
                                 style = GlassButtonStyle.Regular,
                                 onClick = {
                                     AccessibilityHelper.disableInstantSwitch(context)
                                     refreshState()
-                                    Toast.makeText(context, "已关闭即时切换无障碍服务", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, context.getString(R.string.maxhz_engine_disabled_toast), Toast.LENGTH_SHORT).show()
                                 }
                             )
                         }
@@ -264,7 +265,7 @@ fun AppRulesScreen(bottomPadding: Dp) {
         item(key = "presets") {
             Column {
                 GroupHeaderWithToggle(
-                    text = "场景快速刷新率预设",
+                    text = stringResource(R.string.maxhz_group_presets),
                     isDark = effectiveDark,
                     primaryColor = primaryColor,
                     expanded = presetsExpanded,
@@ -281,7 +282,7 @@ fun AppRulesScreen(bottomPadding: Dp) {
                     ) {
                         if (presetsExpanded) {
                             Text(
-                                text = "点击下方胶囊立即对当前屏幕应用对应刷新率策略：",
+                                text = stringResource(R.string.maxhz_presets_hint),
                                 fontSize = 12.sp,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                             )
@@ -291,13 +292,15 @@ fun AppRulesScreen(bottomPadding: Dp) {
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             PRESETS.forEach { preset ->
+                                val presetTitle = stringResource(preset.titleRes)
+                                val presetSub = preset.subtitleRes?.let { stringResource(it) } ?: preset.subtitleLiteral
                                 GlassPillButton(
-                                    text = "${preset.title} · ${preset.subtitle}",
+                                    text = "$presetTitle · $presetSub",
                                     isDark = effectiveDark,
                                     style = GlassButtonStyle.Regular,
                                     enabled = !busy,
                                     onClick = {
-                                        runShell("已切换：${preset.title} (${preset.subtitle})") {
+                                        runShell(context.getString(R.string.maxhz_preset_applied_toast, presetTitle, presetSub)) {
                                             if (preset.adaptive) {
                                                 MaxHzController.applyAdaptiveMax(preset.maxHz, preset.minHz)
                                             } else {
@@ -317,7 +320,7 @@ fun AppRulesScreen(bottomPadding: Dp) {
         item(key = "app-rules-list") {
             Column {
                 GroupHeaderWithToggle(
-                    text = "分应用刷新率规则 (${rules.size})",
+                    text = stringResource(R.string.maxhz_group_app_rules, rules.size),
                     isDark = effectiveDark,
                     primaryColor = primaryColor,
                     expanded = rulesExpanded,
@@ -335,7 +338,7 @@ fun AppRulesScreen(bottomPadding: Dp) {
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         GlassPillButton(
-                            text = "+ 添加应用规则",
+                            text = stringResource(R.string.maxhz_add_rule_btn),
                             isDark = effectiveDark,
                             style = GlassButtonStyle.Prominent(primaryColor),
                             modifier = Modifier.weight(1f),
@@ -343,7 +346,7 @@ fun AppRulesScreen(bottomPadding: Dp) {
                         )
                         if (rules.isNotEmpty()) {
                             GlassPillButton(
-                                text = "清空全部",
+                                text = stringResource(R.string.maxhz_clear_all_btn),
                                 isDark = effectiveDark,
                                 style = GlassButtonStyle.Danger,
                                 onClick = { showClearConfirm = true }
@@ -359,13 +362,13 @@ fun AppRulesScreen(bottomPadding: Dp) {
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = "尚未添加分应用刷新率规则",
+                                text = stringResource(R.string.maxhz_rules_empty_title),
                                 fontSize = 13.5.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = MiuixTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "可为视频、阅读、导航或游戏单独指定最高/最低 Hz",
+                                text = stringResource(R.string.maxhz_rules_empty_sub),
                                 fontSize = 12.sp,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                             )
@@ -373,7 +376,7 @@ fun AppRulesScreen(bottomPadding: Dp) {
                     } else {
                         rules.forEach { rule ->
                             val label = appLabels[rule.packageName] ?: rule.packageName
-                            val badge = if (rule.adaptive) "${rule.minHz}~${rule.maxHz}Hz" else "固定 ${rule.maxHz}Hz"
+                            val badge = if (rule.adaptive) "${rule.minHz}~${rule.maxHz}Hz" else stringResource(R.string.maxhz_fixed_hz_badge, rule.maxHz)
                             BasicComponent(
                                 title = label,
                                 summary = if (rulesExpanded) rule.packageName else null,
@@ -403,7 +406,7 @@ fun AppRulesScreen(bottomPadding: Dp) {
                                             MaxHzService.sync(context)
                                         }
                                     ) {
-                                        Icon(Icons.Outlined.Delete, contentDescription = "删除规则")
+                                        Icon(Icons.Outlined.Delete, contentDescription = stringResource(R.string.maxhz_delete_rule_cd))
                                     }
                                 }
                             )
@@ -417,7 +420,7 @@ fun AppRulesScreen(bottomPadding: Dp) {
         item(key = "streaming-ltpo") {
             Column {
                 GroupHeaderWithToggle(
-                    text = "流媒体 120Hz 引导与 LTPO 校准",
+                    text = stringResource(R.string.maxhz_group_streaming_ltpo),
                     isDark = effectiveDark,
                     primaryColor = primaryColor,
                     expanded = guideExpanded,
@@ -432,9 +435,9 @@ fun AppRulesScreen(bottomPadding: Dp) {
                         isDark = effectiveDark,
                         icon = painterResource(R.drawable.ic_maxhz_speed_24),
                         iconTint = if (effectiveDark) Color(0xFF60A5FA) else Color(0xFF277AF6),
-                        title = "流媒体 & 视频应用 120Hz 引导",
-                        subtitle = "跳转开发者选项并自动定位「停用应用兼容性策略」，解除部分视频/地图锁 60Hz",
-                        badgeText = "直达",
+                        title = stringResource(R.string.maxhz_streaming_guide_title),
+                        subtitle = stringResource(R.string.maxhz_streaming_guide_subtitle),
+                        badgeText = stringResource(R.string.maxhz_badge_go),
                         groupExpanded = guideExpanded,
                         onClick = {
                             CompatSettingsAutoScroller.request()
@@ -444,12 +447,12 @@ fun AppRulesScreen(bottomPadding: Dp) {
                                 context.startActivity(intent)
                                 Toast.makeText(
                                     context,
-                                    if (accessibilityAlive) "已启动自动定位，请在底部关闭应用兼容性策略"
-                                    else "请滑至开发者选项底部「更多设置」关闭应用兼容性策略",
+                                    if (accessibilityAlive) context.getString(R.string.maxhz_streaming_toast_auto)
+                                    else context.getString(R.string.maxhz_streaming_toast_manual),
                                     Toast.LENGTH_LONG
                                 ).show()
                             }.onFailure {
-                                Toast.makeText(context, "无法打开开发者选项，请先在系统设置中开启", Toast.LENGTH_LONG).show()
+                                Toast.makeText(context, context.getString(R.string.maxhz_dev_options_error_toast), Toast.LENGTH_LONG).show()
                             }
                         }
                     )
@@ -457,12 +460,12 @@ fun AppRulesScreen(bottomPadding: Dp) {
                         isDark = effectiveDark,
                         icon = painterResource(R.drawable.ic_maxhz_chart_24),
                         iconTint = if (effectiveDark) Color(0xFF34D399) else Color(0xFF10B981),
-                        title = "LTPO 自适应低频降刷校准",
-                        subtitle = "校准 10~120Hz 动态降频区间，让静止画面更快回落至 10/24Hz 省电",
+                        title = stringResource(R.string.maxhz_ltpo_title),
+                        subtitle = stringResource(R.string.maxhz_ltpo_subtitle),
                         enabled = !busy,
                         groupExpanded = guideExpanded,
                         onClick = {
-                            runShell("已完成 LTPO 自适应低频校准") {
+                            runShell(context.getString(R.string.maxhz_ltpo_done_toast)) {
                                 MaxHzController.calibrateLtpoAdaptivePowerSaving()
                             }
                         }
@@ -471,12 +474,12 @@ fun AppRulesScreen(bottomPadding: Dp) {
                         isDark = effectiveDark,
                         icon = painterResource(R.drawable.ic_maxhz_restore_24),
                         iconTint = if (effectiveDark) Color(0xFFF87171) else Color(0xFFF54A45),
-                        title = "恢复系统默认刷新率配置",
-                        subtitle = "清除自定义 peak / min 刷新率键值，恢复原厂设置",
+                        title = stringResource(R.string.maxhz_restore_hz_title),
+                        subtitle = stringResource(R.string.maxhz_restore_hz_subtitle),
                         enabled = !busy,
                         groupExpanded = guideExpanded,
                         onClick = {
-                            runShell("已恢复系统默认刷新率") {
+                            runShell(context.getString(R.string.maxhz_restore_hz_done_toast)) {
                                 MaxHzController.restoreRefreshRateDefaults()
                             }
                         }
@@ -511,9 +514,9 @@ fun AppRulesScreen(bottomPadding: Dp) {
                 refreshState()
                 MaxHzService.sync(context)
                 if (!AccessibilityHelper.isInstantSwitchAlive()) {
-                    Toast.makeText(context, "规则已保存；请开启上方即时切换引擎以实时生效", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, context.getString(R.string.maxhz_rule_saved_need_engine_toast), Toast.LENGTH_LONG).show()
                 } else {
-                    Toast.makeText(context, "已保存 ${appLabels[updated.packageName] ?: updated.packageName} 刷新率规则", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, context.getString(R.string.maxhz_rule_saved_toast, appLabels[updated.packageName] ?: updated.packageName), Toast.LENGTH_SHORT).show()
                 }
             },
             onDismiss = { editingRule = null }
@@ -523,8 +526,8 @@ fun AppRulesScreen(bottomPadding: Dp) {
     if (showClearConfirm) {
         CenteredAppDialog(
             show = true,
-            title = "清空所有分应用规则",
-            summary = "确定要删除全部 ${rules.size} 条分应用刷新率规则吗？",
+            title = stringResource(R.string.maxhz_clear_rules_title),
+            summary = stringResource(R.string.maxhz_clear_rules_summary, rules.size),
             onDismissRequest = { showClearConfirm = false }
         ) {
             Row(
@@ -532,14 +535,14 @@ fun AppRulesScreen(bottomPadding: Dp) {
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 GlassPillButton(
-                    text = "取消",
+                    text = stringResource(R.string.common_cancel),
                     isDark = effectiveDark,
                     style = GlassButtonStyle.Regular,
                     modifier = Modifier.weight(1f),
                     onClick = { showClearConfirm = false }
                 )
                 GlassPillButton(
-                    text = "清空",
+                    text = stringResource(R.string.common_clear),
                     isDark = effectiveDark,
                     style = GlassButtonStyle.Danger,
                     modifier = Modifier.weight(1f),
@@ -548,7 +551,7 @@ fun AppRulesScreen(bottomPadding: Dp) {
                         showClearConfirm = false
                         refreshState()
                         MaxHzService.sync(context)
-                        Toast.makeText(context, "已清空分应用刷新率规则", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, context.getString(R.string.maxhz_clear_rules_done_toast), Toast.LENGTH_SHORT).show()
                     }
                 )
             }
@@ -587,13 +590,13 @@ private fun SingleAppPickerDialog(
 
     CenteredAppDialog(
         show = true,
-        title = "选择要配置的应用",
+        title = stringResource(R.string.maxhz_pick_single_app_title),
         onDismissRequest = onDismiss
     ) {
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("搜索应用名称或包名") },
+            placeholder = { Text(stringResource(R.string.maxhz_search_app_hint)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
@@ -602,7 +605,7 @@ private fun SingleAppPickerDialog(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("显示系统应用", fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurface)
+            Text(stringResource(R.string.apps_show_system_title), fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurface)
             Switch(checked = showSystem, onCheckedChange = { showSystem = it })
         }
         LazyColumn(modifier = Modifier.heightIn(max = 280.dp)) {
@@ -624,7 +627,7 @@ private fun SingleAppPickerDialog(
             }
         }
         GlassPillButton(
-            text = "取消",
+            text = stringResource(R.string.common_cancel),
             isDark = isDark,
             style = GlassButtonStyle.Regular,
             modifier = Modifier.fillMaxWidth(),
@@ -662,10 +665,10 @@ private fun AppRefreshRuleEditorDialog(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("LTPO 自适应模式", fontSize = 14.sp, color = MiuixTheme.colorScheme.onSurface)
+                Text(stringResource(R.string.maxhz_rule_adaptive_title), fontSize = 14.sp, color = MiuixTheme.colorScheme.onSurface)
                 Text(
-                    if (adaptive) "根据画面动态在最低~最高帧率之间切换"
-                    else "始终锁定为单一固定刷新率",
+                    if (adaptive) stringResource(R.string.maxhz_rule_adaptive_sub_on)
+                    else stringResource(R.string.maxhz_rule_adaptive_sub_off),
                     fontSize = 11.5.sp,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                 )
@@ -674,7 +677,7 @@ private fun AppRefreshRuleEditorDialog(
         }
 
         Text(
-            text = if (adaptive) "最高刷新率 (Max Hz)" else "固定刷新率 (Hz)",
+            text = stringResource(if (adaptive) R.string.maxhz_rule_max_hz_label else R.string.maxhz_rule_fixed_hz_label),
             fontSize = 12.5.sp,
             fontWeight = FontWeight.Medium,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary
@@ -694,7 +697,7 @@ private fun AppRefreshRuleEditorDialog(
 
         if (adaptive) {
             Text(
-                text = "最低刷新率 (Min Hz)",
+                text = stringResource(R.string.maxhz_rule_min_hz_label),
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.Medium,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary
@@ -715,14 +718,14 @@ private fun AppRefreshRuleEditorDialog(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             GlassPillButton(
-                text = "取消",
+                text = stringResource(R.string.common_cancel),
                 isDark = isDark,
                 style = GlassButtonStyle.Regular,
                 modifier = Modifier.weight(1f),
                 onClick = onDismiss
             )
             GlassPillButton(
-                text = "保存规则",
+                text = stringResource(R.string.maxhz_save_rule_btn),
                 isDark = isDark,
                 style = GlassButtonStyle.Prominent(primaryColor),
                 modifier = Modifier.weight(1f),

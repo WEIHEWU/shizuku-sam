@@ -62,6 +62,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -311,7 +312,10 @@ fun GroupHeaderWithToggle(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = if (expanded) "隐藏说明" else "显示说明",
+                text = stringResource(
+                    if (expanded) moe.shizuku.manager.R.string.glass_hide_details
+                    else moe.shizuku.manager.R.string.glass_show_details
+                ),
                 fontSize = 11.5.sp,
                 fontWeight = if (expanded) FontWeight.SemiBold else FontWeight.Medium,
                 color = pillFg
@@ -375,7 +379,10 @@ fun SectionHeader(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = if (showSubtitle) "隐藏说明" else "显示说明",
+                        text = stringResource(
+                            if (showSubtitle) moe.shizuku.manager.R.string.glass_hide_details
+                            else moe.shizuku.manager.R.string.glass_show_details
+                        ),
                         fontSize = 11.5.sp,
                         fontWeight = if (showSubtitle) FontWeight.SemiBold else FontWeight.Medium,
                         color = pillFg

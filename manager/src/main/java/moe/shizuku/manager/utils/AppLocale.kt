@@ -54,6 +54,7 @@ object AppLocale {
         ShizukuSettings.setLanguageTag(tag)
 
         val locale = localeOf(tag)
+        Locale.setDefault(locale)
         LocaleDelegate.defaultLocale = locale
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -65,17 +66,20 @@ object AppLocale {
         }
     }
 
-    /**
-     * The context an activity should attach with, so the chosen language is the one it renders in.
-     *
-     * Android 13+ is left alone on purpose: the framework has already put the per-app locale into
-     * the configuration, and wrapping it again would override that with our stored preference,
-     * which is the *stale* copy whenever the language was changed from the system settings.
-     */
     fun wrap(base: Context): Context {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return base
-
         val tag = current()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (tag == SYSTEM) return base
+            val target = localeOf(tag)
+            val currentLocale = base.resources.configuration.locales.get(0)
+            if (currentLocale != null && currentLocale.toLanguageTag().equals(target.toLanguageTag(), ignoreCase = true)) {
+                return base
+            }
+            val configuration = Configuration(base.resources.configuration)
+            configuration.setLocale(target)
+            return base.createConfigurationContext(configuration)
+        }
+
         if (tag == SYSTEM) return base
 
         val configuration = Configuration(base.resources.configuration)
@@ -83,15 +87,11 @@ object AppLocale {
         return base.createConfigurationContext(configuration)
     }
 
-    /**
-     * Points `LocaleDelegate` at the language in force, at startup.
-     *
-     * Called once per process, so a change made while the app is alive is not seen here - which is
-     * what [select] and [reconcile] are for.
-     */
     fun initialize(context: Context) {
         reconcile(context)
-        LocaleDelegate.defaultLocale = localeOf(current())
+        val locale = localeOf(current())
+        Locale.setDefault(locale)
+        LocaleDelegate.defaultLocale = locale
     }
 
     /**

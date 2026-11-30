@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.topjohnwu.superuser.Shell
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -249,8 +250,10 @@ fun HomeScreen(bottomPadding: Dp) {
         item(key = "home-header") {
             SectionHeader(
                 title = stringResource(R.string.app_name),
-                subtitle = if (running) "Shizuku 特权服务运行正常，已就绪"
-                else "点击下方启动按钮或使用无线调试配对激活 Shizuku 服务",
+                subtitle = stringResource(
+                    if (running) R.string.home_header_subtitle_running
+                    else R.string.home_header_subtitle_stopped
+                ),
                 isDark = effectiveDark,
                 primaryColor = primaryColor,
                 expanded = headerExpanded,
@@ -438,11 +441,12 @@ fun HomeScreen(bottomPadding: Dp) {
         // 1. Hero 服务状态液态玻璃主卡（对齐 shizuku-sam 几何圆环水印 + 胶囊徽章 + 3 指标瓷砖）
         item(key = "hero-card") {
             val starting = startStatus is StartStatus.Starting
+            val pendingLabel = stringResource(R.string.home_status_pending)
             val runningModeName = when (uid) {
                 0 -> "Root"
                 2000 -> "ADB"
                 1000 -> "System"
-                else -> if (running) "UID $uid" else "待激活"
+                else -> if (running) "UID $uid" else pendingLabel
             }
 
             GlassCard(
@@ -510,7 +514,7 @@ fun HomeScreen(bottomPadding: Dp) {
                             Text(
                                 text = when {
                                     running -> stringResource(R.string.status_running_short)
-                                    starting -> "正在启动..."
+                                    starting -> stringResource(R.string.home_status_starting_short)
                                     else -> stringResource(R.string.status_stopped_short)
                                 },
                                 fontSize = 19.sp,
@@ -542,7 +546,7 @@ fun HomeScreen(bottomPadding: Dp) {
                                         .background(pillFg)
                                 )
                                 Text(
-                                    text = if (running) "$runningModeName · v${BuildConfig.VERSION_NAME}" else "待激活",
+                                    text = if (running) "$runningModeName · v${BuildConfig.VERSION_NAME}" else pendingLabel,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = pillFg
@@ -586,7 +590,7 @@ fun HomeScreen(bottomPadding: Dp) {
 
                         if (!running) {
                             GlassPillButton(
-                                text = if (starting) "正在启动 Shizuku..." else stringResource(R.string.action_start),
+                                text = stringResource(if (starting) R.string.home_action_starting else R.string.action_start),
                                 isDark = effectiveDark,
                                 style = GlassButtonStyle.Prominent(primaryColor),
                                 enabled = !starting,
@@ -646,7 +650,10 @@ fun HomeScreen(bottomPadding: Dp) {
         item(key = "launch-hub") {
             Column {
                 GroupHeaderWithToggle(
-                    text = if (running) "特权通道与备用启动" else "无线调试配对与启动方式",
+                    text = stringResource(
+                        if (running) R.string.home_group_channels_running
+                        else R.string.home_group_channels_stopped
+                    ),
                     isDark = effectiveDark,
                     primaryColor = primaryColor,
                     expanded = launchGroupExpanded,
@@ -687,7 +694,7 @@ fun HomeScreen(bottomPadding: Dp) {
                                 icon = painterResource(R.drawable.ic_code_24dp),
                                 iconTint = if (effectiveDark) Color(0xFFA78BFA) else Color(0xFF7C3AED),
                                 title = stringResource(R.string.action_pair),
-                                subtitle = "通过无线调试配对码与本机建立信任连接",
+                                subtitle = stringResource(R.string.home_pair_subtitle),
                                 groupExpanded = launchGroupExpanded,
                                 onClick = { runCatching { context.showAccessibilityDialog() } }
                             )
@@ -697,13 +704,48 @@ fun HomeScreen(bottomPadding: Dp) {
                             icon = painterResource(R.drawable.ic_action_settings_24dp),
                             iconTint = if (effectiveDark) Color(0xFF38BDF8) else Color(0xFF0284C7),
                             title = stringResource(R.string.action_open_wireless_debugging),
-                            subtitle = "直接跳转系统开发者选项中的无线调试页面",
+                            subtitle = stringResource(R.string.home_open_wireless_subtitle),
                             groupExpanded = launchGroupExpanded,
                             onClick = {
                                 runCatching { SettingsPage.Developer.HighlightWirelessDebugging.launch(context) }
                             }
                         )
                     }
+                    AdbActionRow(
+                        isDark = effectiveDark,
+                        icon = painterResource(R.drawable.ic_root_24dp),
+                        iconTint = if (effectiveDark) Color(0xFFF87171) else Color(0xFFF54A45),
+                        title = stringResource(R.string.home_root_title),
+                        subtitle = stringResource(R.string.home_root_subtitle),
+                        enabled = !running,
+                        groupExpanded = launchGroupExpanded,
+                        onClick = {
+                            scope.launch {
+                                val hasRoot = withContext(Dispatchers.IO) {
+                                    Shell.getCachedShell()?.let { cached ->
+                                        if (!cached.isRoot) runCatching { cached.close() }
+                                    }
+                                    runCatching { Shell.getShell().isRoot }.getOrDefault(false) ||
+                                        AdbRoot.isSupported()
+                                }
+                                if (!hasRoot) {
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.home_root_not_granted_toast),
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                    StartStatusReporter.failed(context.getString(R.string.start_with_root_failed))
+                                    return@launch
+                                }
+                                ShizukuReceiverStarter.start(
+                                    context,
+                                    userInitiated = true,
+                                    startMethod = ShizukuSettings.StartMethod.ROOT,
+                                    reason = "home-root"
+                                )
+                            }
+                        }
+                    )
                     AdbActionRow(
                         isDark = effectiveDark,
                         icon = painterResource(R.drawable.ic_baseline_link_24),
@@ -721,30 +763,6 @@ fun HomeScreen(bottomPadding: Dp) {
                             )
                         }
                     )
-                    if (rooted || adbRootSupported) {
-                        val rootDescription = stringResource(
-                            R.string.home_root_description,
-                            "<b><a href=\"${Helps.SUI.get()}\">Sui</a></b>",
-                            "Sui"
-                        ).stripHtmlTags()
-                        AdbActionRow(
-                            isDark = effectiveDark,
-                            icon = painterResource(R.drawable.ic_root_24dp),
-                            iconTint = if (effectiveDark) Color(0xFFF87171) else Color(0xFFF54A45),
-                            title = stringResource(R.string.home_root_title),
-                            subtitle = rootDescription,
-                            enabled = !running,
-                            groupExpanded = launchGroupExpanded,
-                            onClick = {
-                                ShizukuReceiverStarter.start(
-                                    context,
-                                    userInitiated = true,
-                                    startMethod = ShizukuSettings.StartMethod.ROOT,
-                                    reason = "home-root"
-                                )
-                            }
-                        )
-                    }
                     AdbActionRow(
                         isDark = effectiveDark,
                         icon = painterResource(R.drawable.ic_terminal_24),
@@ -762,8 +780,8 @@ fun HomeScreen(bottomPadding: Dp) {
     if (showStopConfirm) {
         CenteredAppDialog(
             show = true,
-            title = "停止 Shizuku 服务",
-            summary = "确定要停止当前运行的 Shizuku 服务吗？",
+            title = stringResource(R.string.home_dialog_stop_title),
+            summary = stringResource(R.string.home_dialog_stop_summary),
             onDismissRequest = { showStopConfirm = false }
         ) {
             Row(

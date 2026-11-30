@@ -23,9 +23,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import moe.shizuku.manager.R
 import moe.shizuku.manager.maxhz.CenteredAppDialog
 import moe.shizuku.manager.maxhz.GlassButtonStyle
 import moe.shizuku.manager.maxhz.GlassLight
@@ -48,14 +50,16 @@ fun AppUpdateDialog(
     var statusMessage by remember(releaseInfo) { mutableStateOf<String?>(null) }
 
     val sizeText = remember(releaseInfo) { AppUpdater.formatBytes(releaseInfo.assetSize) }
-    val summaryLine = buildString {
-        append("当前版本 v${AppUpdater.currentVersionName()} → 最新版本 v${releaseInfo.versionName}")
-        if (sizeText.isNotEmpty()) append(" ($sizeText)")
-    }
+    val baseSummary = stringResource(
+        R.string.update_dialog_summary,
+        AppUpdater.currentVersionName(),
+        releaseInfo.versionName
+    )
+    val summaryLine = if (sizeText.isNotEmpty()) "$baseSummary ($sizeText)" else baseSummary
 
     CenteredAppDialog(
         show = true,
-        title = "发现新版本 v${releaseInfo.versionName}",
+        title = stringResource(R.string.update_dialog_title, releaseInfo.versionName),
         summary = summaryLine,
         onDismissRequest = onDismiss
     ) {
@@ -83,7 +87,7 @@ fun AppUpdateDialog(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "更新日志",
+                        text = stringResource(R.string.update_dialog_changelog_title),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = primaryColor
@@ -121,7 +125,7 @@ fun AppUpdateDialog(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 GlassPillButton(
-                    text = "浏览器打开",
+                    text = stringResource(R.string.update_dialog_open_browser),
                     isDark = isDark,
                     style = GlassButtonStyle.Regular,
                     modifier = Modifier.weight(1f),
@@ -131,7 +135,10 @@ fun AppUpdateDialog(
                     }
                 )
                 GlassPillButton(
-                    text = if (isDownloading) "下载中..." else "应用内下载安装",
+                    text = stringResource(
+                        if (isDownloading) R.string.update_dialog_downloading
+                        else R.string.update_dialog_download_install
+                    ),
                     isDark = isDark,
                     style = GlassButtonStyle.Prominent(primaryColor),
                     enabled = !isDownloading,

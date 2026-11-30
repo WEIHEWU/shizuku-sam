@@ -61,7 +61,7 @@ class AotCompileService : Service() {
         }
 
         if (action == ACTION_START) {
-            val title = intent.getStringExtra(EXTRA_TITLE) ?: "应用预编译"
+            val title = intent.getStringExtra(EXTRA_TITLE) ?: getString(R.string.maxhz_aot_default_title)
             val mode = intent.getStringExtra(EXTRA_MODE) ?: "speed-profile"
             val pkgs = intent.getStringArrayListExtra(EXTRA_PACKAGES) ?: arrayListOf()
             val labels = intent.getStringArrayListExtra(EXTRA_LABELS) ?: arrayListOf()
@@ -136,7 +136,7 @@ class AotCompileService : Service() {
             currentStep = 0,
             total = total,
             currentPkg = "",
-            currentLabel = "准备开始优化...",
+            currentLabel = getString(R.string.maxhz_aot_preparing),
             currentElapsedSec = 0L,
             totalElapsedSec = 0L,
             successCount = 0
@@ -149,7 +149,7 @@ class AotCompileService : Service() {
                 title = title,
                 currentStep = 0,
                 total = total,
-                currentLabel = "正在初始化编译环境...",
+                currentLabel = getString(R.string.maxhz_aot_init_env),
                 elapsedSec = 0L
             )
         )
@@ -307,10 +307,10 @@ class AotCompileService : Service() {
             nm?.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_ID,
-                    "应用预编译服务",
+                    getString(R.string.maxhz_aot_channel_name),
                     NotificationManager.IMPORTANCE_LOW
                 ).apply {
-                    description = "显示 ART 机器码预编译在后台的实时进度与耗时"
+                    description = getString(R.string.maxhz_aot_channel_desc)
                     setShowBadge(false)
                     setSound(null, null)
                 }
@@ -357,9 +357,9 @@ class AotCompileService : Service() {
         val percent = if (total > 0) (currentStep * 100) / total else 0
         val contentTitle = "$title [$currentStep/$total] ($percent%)"
         val contentText = if (elapsedSec > 0) {
-            "正在优化：$currentLabel · 已耗时 ${elapsedSec}s"
+            getString(R.string.maxhz_aot_optimizing_elapsed, currentLabel, elapsedSec)
         } else {
-            "正在优化：$currentLabel"
+            getString(R.string.maxhz_aot_optimizing, currentLabel)
         }
 
         val openAppIntent = Intent(this, MainActivity::class.java).apply {
@@ -390,7 +390,7 @@ class AotCompileService : Service() {
             .setSubText(if (total > 0) "$percent%" else null)
             .setProgress(total, currentStep, total <= 1 && currentStep == 0)
             .setContentIntent(contentPendingIntent)
-            .addAction(0, "取消编译", cancelPendingIntent)
+            .addAction(0, getString(R.string.maxhz_aot_cancel_action), cancelPendingIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
@@ -427,7 +427,7 @@ class AotCompileService : Service() {
         val nm = getSystemService(NotificationManager::class.java) ?: return
         val timeStr = if (totalSec < 60) "${totalSec}秒" else "${totalSec / 60}分${totalSec % 60}秒"
         val notifTitle = if (isReset) {
-            "预编译缓存已重置"
+            getString(R.string.maxhz_aot_done_reset)
         } else if (successCount == total) {
             "${title}已完成"
         } else {

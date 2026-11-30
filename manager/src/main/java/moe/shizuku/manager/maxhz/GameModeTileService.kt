@@ -13,6 +13,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import moe.shizuku.manager.R
+import moe.shizuku.manager.utils.AppLocale
 
 /**
  * 游戏模式快捷磁贴（单磁贴三态轮循切换）：
@@ -94,7 +95,10 @@ class GameModeTileService : TileService() {
         }
     }
 
+    private fun localizedContext() = AppLocale.wrap(this)
+
     private suspend fun applyMode(targetMode: Int) {
+        val lctx = localizedContext()
         val (message, finalMode) = withContext(Dispatchers.IO) {
             when (targetMode) {
                 MODE_SAVER -> {
@@ -108,10 +112,10 @@ class GameModeTileService : TileService() {
                         MaxHzPrefs.setCompatibleSaverEnabled(this@GameModeTileService, true)
                         MaxHzPrefs.markSuperPerformanceState(this@GameModeTileService, false)
                         MaxHzPrefs.setQuickDozeEnabled(this@GameModeTileService, true)
-                        "游戏模式: 省电自适应高刷 (省电+120Hz自适应)" to MODE_SAVER
+                        lctx.getString(R.string.maxhz_tile_game_saver_toast) to MODE_SAVER
                     } else {
-                        val err = r.err.ifBlank { r.out }.ifBlank { "执行失败 (${r.code})" }
-                        "切换省电高刷失败: $err" to detectCurrentMode()
+                        val err = r.err.ifBlank { r.out }.ifBlank { lctx.getString(R.string.maxhz_rules_exec_failed, r.code) }
+                        lctx.getString(R.string.maxhz_tile_game_saver_fail, err) to detectCurrentMode()
                     }
                 }
                 MODE_PERFORMANCE -> {
@@ -123,10 +127,10 @@ class GameModeTileService : TileService() {
                         MaxHzPrefs.setCompatibleSaverEnabled(this@GameModeTileService, false)
                         MaxHzPrefs.markSuperPerformanceState(this@GameModeTileService, true, relaxed)
                         MaxHzPrefs.setQuickDozeEnabled(this@GameModeTileService, false)
-                        "游戏模式: 游戏性能模式 (CPU/GPU满血+120Hz)" to MODE_PERFORMANCE
+                        lctx.getString(R.string.maxhz_tile_game_perf_toast) to MODE_PERFORMANCE
                     } else {
-                        val err = r.err.ifBlank { r.out }.ifBlank { "执行失败 (${r.code})" }
-                        "切换性能模式失败: $err" to detectCurrentMode()
+                        val err = r.err.ifBlank { r.out }.ifBlank { lctx.getString(R.string.maxhz_rules_exec_failed, r.code) }
+                        lctx.getString(R.string.maxhz_tile_game_perf_fail, err) to detectCurrentMode()
                     }
                 }
                 else -> {
@@ -137,10 +141,10 @@ class GameModeTileService : TileService() {
                         MaxHzPrefs.setCompatibleSaverEnabled(this@GameModeTileService, false)
                         MaxHzPrefs.markSuperPerformanceState(this@GameModeTileService, false)
                         MaxHzPrefs.setQuickDozeEnabled(this@GameModeTileService, false)
-                        "游戏模式: 系统默认 (已恢复原生调度)" to MODE_DEFAULT
+                        lctx.getString(R.string.maxhz_tile_game_default_toast) to MODE_DEFAULT
                     } else {
-                        val err = r.err.ifBlank { r.out }.ifBlank { "执行失败 (${r.code})" }
-                        "恢复默认失败: $err" to detectCurrentMode()
+                        val err = r.err.ifBlank { r.out }.ifBlank { lctx.getString(R.string.maxhz_rules_exec_failed, r.code) }
+                        lctx.getString(R.string.maxhz_tile_game_default_fail, err) to detectCurrentMode()
                     }
                 }
             }
@@ -148,42 +152,43 @@ class GameModeTileService : TileService() {
 
         withContext(Dispatchers.Main) {
             updateTile(finalMode)
-            Toast.makeText(this@GameModeTileService, message, Toast.LENGTH_SHORT).show()
+            Toast.makeText(lctx, message, Toast.LENGTH_SHORT).show()
         }
     }
 
     private fun updateTile(mode: Int) {
         val tile = qsTile ?: return
-        tile.label = "游戏模式"
+        val lctx = localizedContext()
+        tile.label = lctx.getString(R.string.maxhz_tile_game_label)
         when (mode) {
             MODE_DEFAULT -> {
                 tile.state = Tile.STATE_INACTIVE
                 tile.icon = Icon.createWithResource(this, R.drawable.ic_maxhz_restore_24)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    tile.subtitle = "系统默认"
+                    tile.subtitle = lctx.getString(R.string.maxhz_mode_default)
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    tile.stateDescription = "系统默认 (未激活)"
+                    tile.stateDescription = lctx.getString(R.string.maxhz_tile_state_default_inactive)
                 }
             }
             MODE_SAVER -> {
                 tile.state = Tile.STATE_ACTIVE
                 tile.icon = Icon.createWithResource(this, R.drawable.ic_maxhz_battery_24)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    tile.subtitle = "省电自适应高刷"
+                    tile.subtitle = lctx.getString(R.string.maxhz_mode_saver)
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    tile.stateDescription = "省电自适应高刷 (已激活)"
+                    tile.stateDescription = lctx.getString(R.string.maxhz_tile_state_saver_active)
                 }
             }
             MODE_PERFORMANCE -> {
                 tile.state = Tile.STATE_ACTIVE
                 tile.icon = Icon.createWithResource(this, R.drawable.ic_maxhz_speed_24)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    tile.subtitle = "游戏性能模式"
+                    tile.subtitle = lctx.getString(R.string.maxhz_mode_game)
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    tile.stateDescription = "游戏性能模式 (已激活)"
+                    tile.stateDescription = lctx.getString(R.string.maxhz_tile_state_perf_active)
                 }
             }
         }

@@ -40,12 +40,14 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.materialkolor.PaletteStyle
+import com.topjohnwu.superuser.Shell
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import moe.shizuku.manager.BuildConfig
 import moe.shizuku.manager.R
 import moe.shizuku.manager.ShizukuSettings
+import moe.shizuku.manager.adb.AdbRoot
 import moe.shizuku.manager.adb.AdbStarter
 import moe.shizuku.manager.maxhz.AdbActionRow
 import moe.shizuku.manager.maxhz.CenteredAppDialog
@@ -278,12 +280,10 @@ fun SettingsScreen(
     }
 
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            StartMethodGuard.isAvailable(ShizukuSettings.StartMethod.ROOT) to StartMethodGuard.resolve()
-        }.let { (available, resolved) ->
-            rootAvailable = available
-            startMethod = resolved
+        rootAvailable = withContext(Dispatchers.IO) {
+            StartMethodGuard.isAvailable(ShizukuSettings.StartMethod.ROOT)
         }
+        startMethod = ShizukuSettings.getStartMethod()
     }
 
     val listState = rememberLazyListState()
@@ -303,7 +303,7 @@ fun SettingsScreen(
         item(key = "settings-header") {
             SectionHeader(
                 title = stringResource(R.string.tab_settings),
-                subtitle = "管理开机自启、看门狗守护、无线调试参数、深浅色液态玻璃外观与多语言偏好",
+                subtitle = stringResource(R.string.settings_header_subtitle),
                 isDark = effectiveDark,
                 primaryColor = primaryColor,
                 expanded = headerExpanded,
@@ -331,7 +331,7 @@ fun SettingsScreen(
                         icon = painterResource(R.drawable.ic_root_24dp),
                         iconTint = if (effectiveDark) Color(0xFFF87171) else Color(0xFFDC2626),
                         title = stringResource(R.string.settings_start_on_boot),
-                        subtitle = "设备重启解锁后由原生 Shizuku-Next 链路自动启动服务",
+                        subtitle = stringResource(R.string.settings_start_on_boot_subtitle),
                         checked = startOnBoot,
                         groupExpanded = startupExpanded,
                         onCheckedChange = { checked ->
@@ -545,7 +545,7 @@ fun SettingsScreen(
                         icon = painterResource(R.drawable.ic_terminal_24),
                         iconTint = if (effectiveDark) Color(0xFFFBBF24) else Color(0xFFD97706),
                         title = stringResource(R.string.settings_tcp_port),
-                        subtitle = "当前端口：$tcpPort",
+                        subtitle = stringResource(R.string.settings_tcp_port_current, tcpPort),
                         badgeText = tcpPort,
                         groupExpanded = wirelessExpanded,
                         onClick = { tcpPortDialog = true }
@@ -717,7 +717,7 @@ fun SettingsScreen(
         item(key = "section-about") {
             Column {
                 GroupHeaderWithToggle(
-                    text = "关于",
+                    text = stringResource(R.string.settings_section_about),
                     isDark = effectiveDark,
                     primaryColor = primaryColor,
                     expanded = aboutExpanded,
@@ -742,16 +742,17 @@ fun SettingsScreen(
                         isDark = effectiveDark,
                         icon = painterResource(R.drawable.ic_maxhz_sync_24),
                         iconTint = primaryColor,
-                        title = "检查更新",
-                        subtitle = if (checkingUpdate) "正在从 GitHub Release 检查最新版本..."
-                        else "当前版本 v${AppUpdater.currentVersionName()}，点击检查更新",
-                        badgeText = if (checkingUpdate) "检查中..." else "v${AppUpdater.currentVersionName()}",
+                        title = stringResource(R.string.settings_check_update_title),
+                        subtitle = if (checkingUpdate) stringResource(R.string.settings_check_update_checking_subtitle)
+                        else stringResource(R.string.settings_check_update_idle_subtitle, AppUpdater.currentVersionName()),
+                        badgeText = if (checkingUpdate) stringResource(R.string.settings_check_update_checking_badge)
+                        else "v${AppUpdater.currentVersionName()}",
                         enabled = !checkingUpdate,
                         groupExpanded = aboutExpanded,
                         onClick = {
                             checkingUpdate = true
                             scope.launch {
-                                val result = AppUpdater.checkForUpdate()
+                                val result = AppUpdater.checkForUpdate(context)
                                 checkingUpdate = false
                                 result.onSuccess { release ->
                                     if (release != null) {
@@ -759,14 +760,21 @@ fun SettingsScreen(
                                     } else {
                                         Toast.makeText(
                                             context,
-                                            "当前已是最新版本 (v${AppUpdater.currentVersionName()})",
+                                            context.getString(
+                                                R.string.settings_check_update_up_to_date,
+                                                AppUpdater.currentVersionName()
+                                            ),
                                             Toast.LENGTH_SHORT
                                         ).show()
                                     }
                                 }.onFailure { err ->
                                     Toast.makeText(
                                         context,
-                                        "检查更新失败：${err.localizedMessage ?: "请检查网络"}",
+                                        context.getString(
+                                            R.string.settings_check_update_failed,
+                                            err.localizedMessage
+                                                ?: context.getString(R.string.settings_check_update_network_fallback)
+                                        ),
                                         Toast.LENGTH_LONG
                                     ).show()
                                 }
@@ -777,8 +785,8 @@ fun SettingsScreen(
                         isDark = effectiveDark,
                         icon = painterResource(R.drawable.ic_maxhz_sync_24),
                         iconTint = if (effectiveDark) Color(0xFF38BDF8) else Color(0xFF0284C7),
-                        title = "启动时自动检查更新",
-                        subtitle = "应用启动后静默检查一次（24 小时内不重复打扰）",
+                        title = stringResource(R.string.settings_auto_check_update_title),
+                        subtitle = stringResource(R.string.settings_auto_check_update_subtitle),
                         checked = autoCheckUpdate,
                         groupExpanded = aboutExpanded,
                         onCheckedChange = {
@@ -791,7 +799,7 @@ fun SettingsScreen(
                         icon = painterResource(R.drawable.ic_help_outline_24dp),
                         iconTint = if (effectiveDark) Color(0xFF94A3B8) else Color(0xFF64748B),
                         title = stringResource(R.string.settings_help),
-                        subtitle = "查看 Shizuku 官方使用文档与常见问题",
+                        subtitle = stringResource(R.string.settings_help_subtitle),
                         groupExpanded = aboutExpanded,
                         onClick = { CustomTabsHelper.launchUrlOrCopy(context, context.getString(R.string.help_url)) }
                     )
@@ -1046,9 +1054,7 @@ fun SettingsScreen(
                 languageDialog = false
                 language = tag
                 AppLocale.select(context, tag)
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                    AppLocale.activityOf(context)?.recreate()
-                }
+                AppLocale.activityOf(context)?.recreate()
             }
         )
     }
@@ -1110,9 +1116,7 @@ fun SettingsScreen(
                 }
                 add(ShizukuSettings.StartMethod.USB.toString() to stringResource(R.string.start_method_usb))
                 add(ShizukuSettings.StartMethod.SYSTEM.toString() to stringResource(R.string.start_method_system))
-                if (rootAvailable) {
-                    add(ShizukuSettings.StartMethod.ROOT.toString() to stringResource(R.string.start_method_root))
-                }
+                add(ShizukuSettings.StartMethod.ROOT.toString() to stringResource(R.string.start_method_root))
                 if (wirelessSupported && forceWireless) {
                     add(ShizukuSettings.StartMethod.WIRELESS_NO_NETWORK.toString() to stringResource(R.string.start_method_wireless_no_network))
                 }
@@ -1125,6 +1129,25 @@ fun SettingsScreen(
                 ShizukuSettings.setStartMethod(value)
                 startMethod = value
                 startMethodDialog = false
+                if (value == ShizukuSettings.StartMethod.ROOT) {
+                    scope.launch {
+                        val hasRoot = withContext(Dispatchers.IO) {
+                            Shell.getCachedShell()?.let { cached ->
+                                if (!cached.isRoot) runCatching { cached.close() }
+                            }
+                            runCatching { Shell.getShell().isRoot }.getOrDefault(false) ||
+                                AdbRoot.isSupported()
+                        }
+                        rootAvailable = hasRoot
+                        if (!hasRoot) {
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.settings_root_selected_ungranted_toast),
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                }
             }
         )
     }

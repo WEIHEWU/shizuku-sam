@@ -10,8 +10,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import moe.shizuku.manager.R
+import moe.shizuku.manager.utils.AppLocale
 
 class OutdoorModeTileService : TileService() {
+
+    private fun localizedContext() = AppLocale.wrap(this)
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -34,12 +38,13 @@ class OutdoorModeTileService : TileService() {
                 ?.let { it == "1" } ?: next
             withContext(Dispatchers.Main) {
                 updateTile(confirmed)
+                val lctx = localizedContext()
                 val message = when {
-                    result.code != 0 -> result.err.ifBlank { result.out }.ifBlank { "户外模式切换失败。" }
-                    confirmed -> "户外模式已开启。"
-                    else -> "户外模式已关闭。"
+                    result.code != 0 -> result.err.ifBlank { result.out }.ifBlank { lctx.getString(R.string.maxhz_tile_outdoor_failed) }
+                    confirmed -> lctx.getString(R.string.maxhz_tile_outdoor_on_toast)
+                    else -> lctx.getString(R.string.maxhz_tile_outdoor_off_toast)
                 }
-                Toast.makeText(this@OutdoorModeTileService, message, Toast.LENGTH_SHORT).show()
+                Toast.makeText(lctx, message, Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -59,8 +64,9 @@ class OutdoorModeTileService : TileService() {
     }
 
     private fun updateTile(enabled: Boolean?) {
+        val lctx = localizedContext()
         qsTile?.apply {
-            label = "户外模式"
+            label = lctx.getString(R.string.maxhz_tile_outdoor_label)
             state = when (enabled) {
                 true -> Tile.STATE_ACTIVE
                 false -> Tile.STATE_INACTIVE
@@ -68,9 +74,9 @@ class OutdoorModeTileService : TileService() {
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 subtitle = when (enabled) {
-                    true -> "已开启"
-                    false -> "已关闭"
-                    null -> "需要 Shizuku"
+                    true -> lctx.getString(R.string.maxhz_tile_state_on)
+                    false -> lctx.getString(R.string.maxhz_tile_state_off)
+                    null -> lctx.getString(R.string.maxhz_tile_need_shizuku)
                 }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

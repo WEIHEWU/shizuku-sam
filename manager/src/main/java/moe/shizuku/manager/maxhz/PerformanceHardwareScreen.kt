@@ -232,7 +232,7 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                 MaxHzService.sync(context)
                 Toast.makeText(context, successMsg, Toast.LENGTH_SHORT).show()
             } else {
-                val reason = result.err.ifBlank { result.out }.ifBlank { "执行失败 (code=${result.code})，请确认 Shizuku 正在运行" }
+                val reason = result.err.ifBlank { result.out }.ifBlank { context.getString(R.string.maxhz_exec_failed, result.code) }
                 Toast.makeText(context, reason.take(120), Toast.LENGTH_LONG).show()
             }
         }
@@ -255,7 +255,7 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
         item(key = "hw-header") {
             SectionHeader(
                 title = stringResource(R.string.tab_hardware),
-                subtitle = "三星 One UI 核心调度、电池健康旁路供电、游戏加速与后台深度休眠中枢",
+                subtitle = stringResource(R.string.maxhz_hw_header_subtitle),
                 isDark = effectiveDark,
                 primaryColor = primaryColor,
                 expanded = headerExpanded,
@@ -273,7 +273,7 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
         item(key = "perf-mode") {
             Column {
                 GroupHeaderWithToggle(
-                    text = "核心性能调度",
+                    text = stringResource(R.string.maxhz_group_scheduler),
                     isDark = effectiveDark,
                     primaryColor = primaryColor,
                     expanded = modeExpanded,
@@ -286,9 +286,9 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                 ) {
                     Column(Modifier.padding(14.dp)) {
                         val modes = listOf(
-                            Triple(0, "系统默认", "日常均衡"),
-                            Triple(1, "省电高刷", "续航优先"),
-                            Triple(2, "游戏满血", "满血释放")
+                            Triple(0, stringResource(R.string.maxhz_mode_default), stringResource(R.string.maxhz_mode_default_sub)),
+                            Triple(1, stringResource(R.string.maxhz_mode_saver), stringResource(R.string.maxhz_mode_saver_sub)),
+                            Triple(2, stringResource(R.string.maxhz_mode_game), stringResource(R.string.maxhz_mode_game_sub))
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -324,7 +324,7 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             when (mode) {
                                                 0 -> runAction(
-                                                    successMsg = "已切换为系统默认模式",
+                                                    successMsg = context.getString(R.string.maxhz_mode_default_toast),
                                                     onSuccess = {
                                                         MaxHzPrefs.setCompatibleSaverEnabled(context, false)
                                                         MaxHzPrefs.markSuperPerformanceState(context, false)
@@ -332,7 +332,7 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                                                     }
                                                 ) { MaxHzController.quickSwitchGameDefault() }
                                                 1 -> runAction(
-                                                    successMsg = "已开启省电自适应 120Hz",
+                                                    successMsg = context.getString(R.string.maxhz_mode_saver_toast),
                                                     onSuccess = {
                                                         MaxHzPrefs.setCompatibleSaverEnabled(context, true)
                                                         MaxHzPrefs.markSuperPerformanceState(context, false)
@@ -346,7 +346,7 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                                                     )
                                                 }
                                                 2 -> runAction(
-                                                    successMsg = "已开启游戏满血模式",
+                                                    successMsg = context.getString(R.string.maxhz_mode_game_toast),
                                                     onSuccess = {
                                                         MaxHzPrefs.markSuperPerformanceState(context, true, thermalRelaxed = gameThermalRelaxed)
                                                         MaxHzPrefs.setCompatibleSaverEnabled(context, false)
@@ -386,9 +386,9 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                             exit = shrinkVertically() + fadeOut()
                         ) {
                             val desc = when (currentMode) {
-                                1 -> "开启三星系统省电服务（CPU 70% 限频与后台节制），同时突破 60Hz 锁帧保持 120Hz 自适应高刷。"
-                                2 -> "启用固定高性能模式、增强 CPU 响应与 120Hz 高刷，可选联动旁路供电。"
-                                else -> "还原三星原厂默认性能调度与自适应刷新率配置。"
+                                1 -> stringResource(R.string.maxhz_mode_saver_desc)
+                                2 -> stringResource(R.string.maxhz_mode_game_desc)
+                                else -> stringResource(R.string.maxhz_mode_default_desc)
                             }
                             Text(
                                 text = desc,
@@ -407,7 +407,7 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
         item(key = "quick-switches") {
             Column {
                 GroupHeaderWithToggle(
-                    text = "硬件开关与电池健康",
+                    text = stringResource(R.string.maxhz_group_hardware_battery),
                     isDark = effectiveDark,
                     primaryColor = primaryColor,
                     expanded = hwExpanded,
@@ -422,14 +422,14 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                         isDark = effectiveDark,
                         icon = painterResource(R.drawable.ic_maxhz_battery_24),
                         iconTint = if (effectiveDark) Color(0xFF34D399) else Color(0xFF10B981),
-                        title = "旁路供电 (直供主板)",
-                        subtitle = "插电游玩时绕过电池直接供电，大幅降低发热与循环损耗",
+                        title = stringResource(R.string.maxhz_bypass_title),
+                        subtitle = stringResource(R.string.maxhz_bypass_subtitle),
                         checked = passThroughEnabled,
                         enabled = !busy,
                         groupExpanded = hwExpanded,
                         onCheckedChange = { checked ->
                             runAction(
-                                successMsg = if (checked) "已开启旁路供电" else "已关闭旁路供电",
+                                successMsg = context.getString(if (checked) R.string.maxhz_bypass_on_toast else R.string.maxhz_bypass_off_toast),
                                 onSuccess = { MaxHzPrefs.setPassThroughEnabled(context, checked) }
                             ) {
                                 if (checked) MaxHzController.applyPassThroughMode(batteryLimit)
@@ -441,15 +441,15 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                         isDark = effectiveDark,
                         icon = painterResource(R.drawable.ic_maxhz_shield_24),
                         iconTint = if (effectiveDark) Color(0xFF60A5FA) else Color(0xFF277AF6),
-                        title = "充电上限保护 (${batteryLimit}% / ${batteryRecharge}%)",
-                        subtitle = "同步接管三星电池保护阈值，点击此行调参，右侧开关直接启停",
-                        badgeText = "调参 ›",
+                        title = stringResource(R.string.maxhz_charge_limit_title, batteryLimit, batteryRecharge),
+                        subtitle = stringResource(R.string.maxhz_charge_limit_subtitle),
+                        badgeText = stringResource(R.string.maxhz_badge_tune),
                         checked = batteryProtectionEnabled,
                         enabled = !busy,
                         groupExpanded = hwExpanded,
                         onCheckedChange = { checked ->
                             runAction(
-                                successMsg = if (checked) "已启用充电上限保护 ($batteryLimit%)" else "已恢复默认 100% 充电",
+                                successMsg = if (checked) context.getString(R.string.maxhz_charge_limit_on_toast, batteryLimit) else context.getString(R.string.maxhz_charge_limit_off_toast),
                                 onSuccess = { MaxHzPrefs.setBatteryProtectionEnabled(context, checked) }
                             ) {
                                 if (checked) MaxHzController.applyBatteryProtection(batteryLimit, batteryRecharge)
@@ -462,9 +462,9 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                         isDark = effectiveDark,
                         icon = painterResource(R.drawable.ic_maxhz_game_24),
                         iconTint = if (effectiveDark) Color(0xFFFBBF24) else Color(0xFFF59E0B),
-                        title = if (gamePackages.isNotEmpty()) "游戏自动高刷加速 (${gamePackages.size} 款)" else "游戏自动高刷加速",
-                        subtitle = "进入名单游戏自动切换满血/省电与旁路供电，退出后延迟恢复",
-                        badgeText = "选游戏 ›",
+                        title = if (gamePackages.isNotEmpty()) stringResource(R.string.maxhz_game_auto_title_count, gamePackages.size) else stringResource(R.string.maxhz_game_auto_title),
+                        subtitle = stringResource(R.string.maxhz_game_auto_subtitle),
+                        badgeText = stringResource(R.string.maxhz_badge_pick_games),
                         checked = gameAutoEnabled,
                         enabled = !busy,
                         groupExpanded = hwExpanded,
@@ -477,7 +477,7 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                             }
                             Toast.makeText(
                                 context,
-                                if (checked) "已开启游戏自动加速" else "已关闭游戏自动加速",
+                                context.getString(if (checked) R.string.maxhz_game_auto_on_toast else R.string.maxhz_game_auto_off_toast),
                                 Toast.LENGTH_SHORT
                             ).show()
                         },
@@ -487,8 +487,8 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                         isDark = effectiveDark,
                         icon = painterResource(R.drawable.ic_maxhz_chart_24),
                         iconTint = if (effectiveDark) Color(0xFFA78BFA) else Color(0xFF7C3AED),
-                        title = "实时 FPS 帧率浮窗",
-                        subtitle = "在屏幕左上角显示 SurfaceFlinger / 硬件面板实时帧率，支持拖动",
+                        title = stringResource(R.string.maxhz_fps_title),
+                        subtitle = stringResource(R.string.maxhz_fps_subtitle),
                         checked = fpsOverlayRunning,
                         groupExpanded = hwExpanded,
                         onCheckedChange = { checked ->
@@ -499,7 +499,7 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                                         Uri.parse("package:${context.packageName}")
                                     ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                     runCatching { context.startActivity(intent) }
-                                    Toast.makeText(context, "请先授予「显示在其他应用上层」权限", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(context, context.getString(R.string.maxhz_overlay_permission_toast), Toast.LENGTH_LONG).show()
                                 } else {
                                     runCatching { context.startService(Intent(context, MaxHzFpsMonitorService::class.java)) }
                                     MaxHzPrefs.setFpsMonitorRunning(context, true)
@@ -516,14 +516,14 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                         isDark = effectiveDark,
                         icon = painterResource(R.drawable.ic_maxhz_sun_24),
                         iconTint = if (effectiveDark) Color(0xFFFB923C) else Color(0xFFEA580C),
-                        title = "户外高亮激发模式",
-                        subtitle = "强光下突破常规亮度上限，同步支持下拉快捷磁贴",
+                        title = stringResource(R.string.maxhz_outdoor_title),
+                        subtitle = stringResource(R.string.maxhz_outdoor_subtitle),
                         checked = outdoorMode,
                         enabled = !busy,
                         groupExpanded = hwExpanded,
                         onCheckedChange = { checked ->
                             runAction(
-                                successMsg = if (checked) "已开启户外高亮模式" else "已关闭户外高亮模式",
+                                successMsg = context.getString(if (checked) R.string.maxhz_outdoor_on_toast else R.string.maxhz_outdoor_off_toast),
                                 onSuccess = { outdoorMode = checked }
                             ) { MaxHzController.setOutdoorMode(checked) }
                         }
@@ -532,9 +532,9 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                         isDark = effectiveDark,
                         icon = painterResource(R.drawable.ic_maxhz_battery_24),
                         iconTint = if (effectiveDark) Color(0xFF38BDF8) else Color(0xFF0284C7),
-                        title = "电池运行信息与健康度",
-                        subtitle = "实时直读电池温度、电压、循环次数、充电保护与旁路供电状态",
-                        badgeText = "实时直读",
+                        title = stringResource(R.string.maxhz_battery_info_title),
+                        subtitle = stringResource(R.string.maxhz_battery_info_subtitle),
+                        badgeText = stringResource(R.string.maxhz_badge_live_read),
                         enabled = !busy,
                         groupExpanded = hwExpanded,
                         onClick = {
@@ -544,14 +544,14 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                                     val p = runCatching { MaxHzController.readBatteryProtectionStatus() }.getOrNull()
                                     val pt = runCatching { MaxHzController.readPassThroughStatus() }.getOrNull()
                                     buildString {
-                                        append("【充电保护与电池健康】\n")
-                                        append(p?.out?.ifBlank { p.err }?.trim() ?: "无法读取（请确认 Shizuku 正在运行）")
-                                        append("\n\n【旁路供电状态】\n")
-                                        append(pt?.out?.ifBlank { pt.err }?.trim() ?: "无法读取")
+                                        append(context.getString(R.string.maxhz_battery_section_health) + "\n")
+                                        append(p?.out?.ifBlank { p.err }?.trim() ?: context.getString(R.string.maxhz_read_failed_shizuku))
+                                        append("\n\n" + context.getString(R.string.maxhz_battery_section_bypass) + "\n")
+                                        append(pt?.out?.ifBlank { pt.err }?.trim() ?: context.getString(R.string.maxhz_read_failed))
                                     }
                                 }
                                 busy = false
-                                infoDialogTitle = "电池运行信息与健康度"
+                                infoDialogTitle = context.getString(R.string.maxhz_battery_info_title)
                                 infoDialogText = report
                             }
                         }
@@ -560,9 +560,9 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                         isDark = effectiveDark,
                         icon = painterResource(R.drawable.ic_maxhz_cpu_24),
                         iconTint = if (effectiveDark) Color(0xFFF87171) else Color(0xFFF54A45),
-                        title = "ART 应用冷启动加速与清理",
-                        subtitle = "通过 dex2oat 预编译机器码与清理系统缓存，显著提升冷启动与流畅度",
-                        badgeText = if (aotState.isRunning) "编译中 ${aotState.currentStep}/${aotState.total}" else null,
+                        title = stringResource(R.string.maxhz_aot_title),
+                        subtitle = stringResource(R.string.maxhz_aot_subtitle),
+                        badgeText = if (aotState.isRunning) stringResource(R.string.maxhz_aot_badge_running, aotState.currentStep, aotState.total) else null,
                         badgeColor = primaryColor,
                         groupExpanded = hwExpanded,
                         onClick = { showAotDialog = true }
@@ -595,14 +595,14 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                                 color = MiuixTheme.colorScheme.onSurface
                             )
                             GlassPillButton(
-                                text = "取消",
+                                text = stringResource(R.string.common_cancel),
                                 isDark = effectiveDark,
                                 style = GlassButtonStyle.Danger,
                                 onClick = { AotCompileService.cancel(context) }
                             )
                         }
                         Text(
-                            text = "正在编译：${aotState.currentLabel} · 已用 ${aotState.totalElapsedSec}s",
+                            text = stringResource(R.string.maxhz_aot_status_line, aotState.currentLabel, aotState.totalElapsedSec),
                             fontSize = 12.sp,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                         )
@@ -621,7 +621,7 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
         item(key = "background-power") {
             Column {
                 GroupHeaderWithToggle(
-                    text = "后台与深度休眠",
+                    text = stringResource(R.string.maxhz_group_background_sleep),
                     isDark = effectiveDark,
                     primaryColor = primaryColor,
                     expanded = bgExpanded,
@@ -636,14 +636,14 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                         isDark = effectiveDark,
                         icon = painterResource(R.drawable.ic_maxhz_shield_24),
                         iconTint = if (effectiveDark) Color(0xFF38BDF8) else Color(0xFF0284C7),
-                        title = "后台进程休眠（墓碑）",
-                        subtitle = "启用 Android 原生 Freezer 冻结后台缓存进程，防止偷跑 CPU",
+                        title = stringResource(R.string.maxhz_freezer_title),
+                        subtitle = stringResource(R.string.maxhz_freezer_subtitle),
                         checked = tombstoneEnabled,
                         enabled = !busy,
                         groupExpanded = bgExpanded,
                         onCheckedChange = { checked ->
                             runAction(
-                                successMsg = if (checked) "已开启原生墓碑冻结" else "已恢复默认缓存冻结设置",
+                                successMsg = context.getString(if (checked) R.string.maxhz_freezer_on_toast else R.string.maxhz_freezer_off_toast),
                                 onSuccess = { MaxHzPrefs.setMTombstoneEnabled(context, checked) }
                             ) {
                                 if (checked) MaxHzController.applyMTombstoneMode()
@@ -655,16 +655,16 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                         isDark = effectiveDark,
                         icon = painterResource(R.drawable.ic_maxhz_battery_24),
                         iconTint = if (effectiveDark) Color(0xFFA78BFA) else Color(0xFF7C3AED),
-                        title = "熄屏深度休眠参数",
-                        subtitle = if (quickDozeNoMaint) "灭屏快速进入深度 Doze · 免维护窗口"
-                        else "灭屏快速进入深度 Doze · 维护间隔约 $quickDozeMinutes 分钟",
-                        badgeText = "调参 ›",
+                        title = stringResource(R.string.maxhz_quick_doze_title),
+                        subtitle = if (quickDozeNoMaint) stringResource(R.string.maxhz_quick_doze_sub_nomaint)
+                        else stringResource(R.string.maxhz_quick_doze_sub_interval, quickDozeMinutes),
+                        badgeText = stringResource(R.string.maxhz_badge_tune),
                         checked = quickDozeEnabled,
                         enabled = !busy,
                         groupExpanded = bgExpanded,
                         onCheckedChange = { checked ->
                             runAction(
-                                successMsg = if (checked) "已开启快速深度 Doze" else "已恢复系统默认 Doze 参数",
+                                successMsg = context.getString(if (checked) R.string.maxhz_quick_doze_on_toast else R.string.maxhz_quick_doze_off_toast),
                                 onSuccess = { MaxHzPrefs.setQuickDozeEnabled(context, checked) }
                             ) {
                                 if (checked) MaxHzController.applyQuickDoze(quickDozeMinutes, quickDozeNoMaint)
@@ -677,14 +677,14 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                         isDark = effectiveDark,
                         icon = painterResource(R.drawable.ic_maxhz_apps_24),
                         iconTint = if (effectiveDark) Color(0xFFFBBF24) else Color(0xFFF59E0B),
-                        title = "限制后台自启",
-                        subtitle = "收紧非必要后台应用拉起与链式唤醒",
+                        title = stringResource(R.string.maxhz_autostart_title),
+                        subtitle = stringResource(R.string.maxhz_autostart_subtitle),
                         checked = autostartLimitEnabled,
                         enabled = !busy,
                         groupExpanded = bgExpanded,
                         onCheckedChange = { checked ->
                             runAction(
-                                successMsg = if (checked) "已应用后台自启限制" else "已恢复默认自启策略",
+                                successMsg = context.getString(if (checked) R.string.maxhz_autostart_on_toast else R.string.maxhz_autostart_off_toast),
                                 onSuccess = { MaxHzPrefs.setMAutostartLimitEnabled(context, checked) }
                             ) {
                                 if (checked) MaxHzController.applyMAutostartLimit()
@@ -696,14 +696,14 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                         isDark = effectiveDark,
                         icon = painterResource(R.drawable.ic_maxhz_search_24),
                         iconTint = if (effectiveDark) Color(0xFF34D399) else Color(0xFF10B981),
-                        title = "限制后台定位",
-                        subtitle = "降低后台低优先级应用的高频定位唤醒",
+                        title = stringResource(R.string.maxhz_location_title),
+                        subtitle = stringResource(R.string.maxhz_location_subtitle),
                         checked = locationThrottleEnabled,
                         enabled = !busy,
                         groupExpanded = bgExpanded,
                         onCheckedChange = { checked ->
                             runAction(
-                                successMsg = if (checked) "已开启后台定位节流" else "已恢复默认定位间隔",
+                                successMsg = context.getString(if (checked) R.string.maxhz_location_on_toast else R.string.maxhz_location_off_toast),
                                 onSuccess = { MaxHzPrefs.setMLocationThrottleEnabled(context, checked) }
                             ) {
                                 if (checked) MaxHzController.applyMLocationThrottle()
@@ -715,14 +715,14 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                         isDark = effectiveDark,
                         icon = painterResource(R.drawable.ic_maxhz_sync_24),
                         iconTint = if (effectiveDark) Color(0xFF60A5FA) else Color(0xFF277AF6),
-                        title = "限制扫描与同步",
-                        subtitle = "关闭息屏后台隐式 Wi-Fi / 蓝牙位置扫描",
+                        title = stringResource(R.string.maxhz_scan_title),
+                        subtitle = stringResource(R.string.maxhz_scan_subtitle),
                         checked = scanGuardEnabled,
                         enabled = !busy,
                         groupExpanded = bgExpanded,
                         onCheckedChange = { checked ->
                             runAction(
-                                successMsg = if (checked) "已关闭后台静默扫描" else "已恢复默认扫描设置",
+                                successMsg = context.getString(if (checked) R.string.maxhz_scan_on_toast else R.string.maxhz_scan_off_toast),
                                 onSuccess = { MaxHzPrefs.setScanGuardEnabled(context, checked) }
                             ) {
                                 if (checked) MaxHzController.applyScanGuard()
@@ -738,7 +738,7 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
         item(key = "quick-actions") {
             Column {
                 GroupHeaderWithToggle(
-                    text = "系统优化与维护",
+                    text = stringResource(R.string.maxhz_group_maintenance),
                     isDark = effectiveDark,
                     primaryColor = primaryColor,
                     expanded = actionsExpanded,
@@ -753,14 +753,14 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                         isDark = effectiveDark,
                         icon = painterResource(R.drawable.ic_maxhz_window_24),
                         iconTint = if (effectiveDark) Color(0xFFF472B6) else Color(0xFFDB2777),
-                        title = "强制所有应用分屏/小窗",
-                        subtitle = "解除窗口限制，让所有应用均支持分屏与多任务悬浮小窗",
+                        title = stringResource(R.string.maxhz_multiwindow_title),
+                        subtitle = stringResource(R.string.maxhz_multiwindow_subtitle),
                         checked = forceResizable,
                         enabled = !busy,
                         groupExpanded = actionsExpanded,
                         onCheckedChange = { checked ->
                             runAction(
-                                successMsg = if (checked) "已开启强制多窗口/小窗" else "已恢复默认多窗口设置",
+                                successMsg = context.getString(if (checked) R.string.maxhz_multiwindow_on_toast else R.string.maxhz_multiwindow_off_toast),
                                 onSuccess = { forceResizable = checked }
                             ) {
                                 if (checked) MaxHzController.keepForceResizableActivities()
@@ -772,15 +772,15 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                         isDark = effectiveDark,
                         icon = painterResource(R.drawable.ic_maxhz_shield_24),
                         iconTint = if (effectiveDark) Color(0xFF38BDF8) else Color(0xFF0284C7),
-                        title = "息屏异常唤醒护栏 (${nightWakeupPackages.size})",
-                        subtitle = "息屏后自动限制名单内高频异常唤醒应用，点击扫描与管理名单",
-                        badgeText = "扫描 ›",
+                        title = stringResource(R.string.maxhz_night_guard_title, nightWakeupPackages.size),
+                        subtitle = stringResource(R.string.maxhz_night_guard_subtitle),
+                        badgeText = stringResource(R.string.maxhz_badge_scan),
                         checked = nightWakeupEnabled,
                         enabled = !busy,
                         groupExpanded = actionsExpanded,
                         onCheckedChange = { checked ->
                             runAction(
-                                successMsg = if (checked) "已开启息屏异常唤醒护栏" else "已解除唤醒护栏限制",
+                                successMsg = context.getString(if (checked) R.string.maxhz_night_guard_on_toast else R.string.maxhz_night_guard_off_toast),
                                 onSuccess = { MaxHzPrefs.setNightWakeupGuardEnabled(context, checked) }
                             ) {
                                 if (checked) MaxHzController.applyNightWakeupGuard(nightWakeupPackages)
@@ -796,8 +796,8 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                         isDark = effectiveDark,
                         icon = painterResource(R.drawable.ic_settings_outline_24dp),
                         iconTint = if (effectiveDark) Color(0xFFA78BFA) else Color(0xFF7C3AED),
-                        title = "极客维护工具箱",
-                        subtitle = "一键解除受限设置、Doze 白名单管理、系统调度状态快照与缓存清理",
+                        title = stringResource(R.string.maxhz_geek_lab_title),
+                        subtitle = stringResource(R.string.maxhz_geek_lab_subtitle),
                         groupExpanded = actionsExpanded,
                         onClick = { showGeekLabDialog = true }
                     )
@@ -805,8 +805,8 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                         isDark = effectiveDark,
                         icon = painterResource(R.drawable.ic_maxhz_restore_24),
                         iconTint = if (effectiveDark) Color(0xFFF87171) else Color(0xFFF54A45),
-                        title = "一键恢复所有系统原厂默认",
-                        subtitle = "还原所有刷新率、省电、Doze、墓碑、充电保护与唤醒护栏修改",
+                        title = stringResource(R.string.maxhz_restore_all_title),
+                        subtitle = stringResource(R.string.maxhz_restore_all_subtitle),
                         enabled = !busy,
                         groupExpanded = actionsExpanded,
                         onClick = { showRestoreConfirmDialog = true }
@@ -822,8 +822,8 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
         var rechargeText by remember { mutableStateOf(batteryRecharge.toString()) }
         CenteredAppDialog(
             show = true,
-            title = "充电上限保护配置",
-            summary = "选择常用预设或自定义充停/复充阈值",
+            title = stringResource(R.string.maxhz_charge_dialog_title),
+            summary = stringResource(R.string.maxhz_charge_dialog_summary),
             onDismissRequest = { showBatteryLimitDialog = false }
         ) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -841,7 +841,7 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
             OutlinedTextField(
                 value = limitText,
                 onValueChange = { limitText = it.filter(Char::isDigit).take(3) },
-                label = { Text("停止充电电量 (50~100%)") },
+                label = { Text(stringResource(R.string.maxhz_charge_stop_label)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth()
@@ -849,7 +849,7 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
             OutlinedTextField(
                 value = rechargeText,
                 onValueChange = { rechargeText = it.filter(Char::isDigit).take(3) },
-                label = { Text("恢复充电电量 (20~上限-5%)") },
+                label = { Text(stringResource(R.string.maxhz_charge_resume_label)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth()
@@ -859,14 +859,14 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 GlassPillButton(
-                    text = "取消",
+                    text = stringResource(R.string.common_cancel),
                     isDark = effectiveDark,
                     style = GlassButtonStyle.Regular,
                     modifier = Modifier.weight(1f),
                     onClick = { showBatteryLimitDialog = false }
                 )
                 GlassPillButton(
-                    text = "保存并生效",
+                    text = stringResource(R.string.maxhz_save_and_apply),
                     isDark = effectiveDark,
                     style = GlassButtonStyle.Prominent(primaryColor),
                     modifier = Modifier.weight(1f),
@@ -878,11 +878,11 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                         batteryRecharge = r
                         showBatteryLimitDialog = false
                         if (batteryProtectionEnabled) {
-                            runAction("已更新充电上限为 $l% / 复充 $r%") {
+                            runAction(context.getString(R.string.maxhz_charge_updated_toast, l, r)) {
                                 MaxHzController.applyBatteryProtection(l, r)
                             }
                         } else {
-                            Toast.makeText(context, "已保存阈值：$l% / $r%", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, context.getString(R.string.maxhz_charge_saved_toast, l, r), Toast.LENGTH_SHORT).show()
                         }
                     }
                 )
@@ -917,8 +917,8 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
 
         CenteredAppDialog(
             show = true,
-            title = "熄屏深度休眠参数",
-            summary = "调整深度 Doze 维护窗口与实时状态诊断",
+            title = stringResource(R.string.maxhz_quick_doze_title),
+            summary = stringResource(R.string.maxhz_doze_dialog_summary),
             onDismissRequest = { showQuickDozeDialog = false }
         ) {
             Column(
@@ -933,9 +933,9 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("免维护窗口 (极度省电)", fontSize = 14.sp, color = MiuixTheme.colorScheme.onSurface)
+                        Text(stringResource(R.string.maxhz_doze_nomaint_title), fontSize = 14.sp, color = MiuixTheme.colorScheme.onSurface)
                         Text(
-                            "息屏后不再定时唤醒同步后台消息",
+                            stringResource(R.string.maxhz_doze_nomaint_sub),
                             fontSize = 11.5.sp,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                         )
@@ -943,7 +943,7 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                     Switch(checked = draftNoMaint, onCheckedChange = { draftNoMaint = it })
                 }
                 if (!draftNoMaint) {
-                    Text("维护唤醒间隔：${draftMinutes.roundToInt()} 分钟", fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurface)
+                    Text(stringResource(R.string.maxhz_doze_interval_label, draftMinutes.roundToInt()), fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurface)
                     Slider(
                         value = draftMinutes,
                         onValueChange = { draftMinutes = it },
@@ -952,7 +952,7 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                     )
                 }
                 GlassPillButton(
-                    text = "查询当前 Doze 实时状态",
+                    text = stringResource(R.string.maxhz_doze_query_btn),
                     isDark = effectiveDark,
                     style = GlassButtonStyle.Regular,
                     modifier = Modifier.fillMaxWidth(),
@@ -961,7 +961,7 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                             val res = withContext(Dispatchers.IO) {
                                 runCatching { MaxHzController.readQuickDozeStatus() }.getOrNull()
                             }
-                            statusText = res?.out?.ifBlank { res.err }?.trim() ?: "读取失败"
+                            statusText = res?.out?.ifBlank { res.err }?.trim() ?: context.getString(R.string.maxhz_doze_read_failed)
                         }
                     }
                 )
@@ -979,14 +979,14 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 GlassPillButton(
-                    text = "关闭",
+                    text = stringResource(R.string.common_close),
                     isDark = effectiveDark,
                     style = GlassButtonStyle.Regular,
                     modifier = Modifier.weight(1f),
                     onClick = { showQuickDozeDialog = false }
                 )
                 GlassPillButton(
-                    text = "保存并应用",
+                    text = stringResource(R.string.maxhz_save_and_apply),
                     isDark = effectiveDark,
                     style = GlassButtonStyle.Prominent(primaryColor),
                     modifier = Modifier.weight(1f),
@@ -998,9 +998,9 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                         quickDozeMinutes = mins
                         showQuickDozeDialog = false
                         if (quickDozeEnabled) {
-                            runAction("已应用新 Doze 策略") { MaxHzController.applyQuickDoze(mins, draftNoMaint) }
+                            runAction(context.getString(R.string.maxhz_doze_applied_toast)) { MaxHzController.applyQuickDoze(mins, draftNoMaint) }
                         } else {
-                            Toast.makeText(context, "已保存 Doze 参数", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, context.getString(R.string.maxhz_doze_saved_toast), Toast.LENGTH_SHORT).show()
                         }
                     }
                 )
@@ -1024,22 +1024,22 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
     if (showAotDialog) {
         CenteredAppDialog(
             show = true,
-            title = "ART 应用冷启动加速与清理",
-            summary = "通过系统原生 dex2oat 预编译机器码并清理冗余缓存",
+            title = stringResource(R.string.maxhz_aot_title),
+            summary = stringResource(R.string.maxhz_aot_dialog_summary),
             onDismissRequest = { showAotDialog = false }
         ) {
             GlassPillButton(
-                text = "系统核心 & 桌面极速编译",
+                text = stringResource(R.string.maxhz_aot_system_btn),
                 isDark = effectiveDark,
                 style = GlassButtonStyle.Prominent(primaryColor),
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
                     showAotDialog = false
-                    runAction("已完成系统核心与桌面预编译") { MaxHzController.applyMDexopt() }
+                    runAction(context.getString(R.string.maxhz_aot_system_toast)) { MaxHzController.applyMDexopt() }
                 }
             )
             GlassPillButton(
-                text = "自选应用预编译 (speed-profile / speed)",
+                text = stringResource(R.string.maxhz_aot_selected_btn),
                 isDark = effectiveDark,
                 style = GlassButtonStyle.Regular,
                 modifier = Modifier.fillMaxWidth(),
@@ -1049,7 +1049,7 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                 }
             )
             GlassPillButton(
-                text = "所有用户应用后台预编译 (speed-profile)",
+                text = stringResource(R.string.maxhz_aot_all_user_btn),
                 isDark = effectiveDark,
                 style = GlassButtonStyle.Regular,
                 modifier = Modifier.fillMaxWidth(),
@@ -1064,32 +1064,32 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                                 .sortedBy { it.second }
                         }
                         if (apps.isEmpty()) {
-                            Toast.makeText(context, "未找到可编译的用户应用", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, context.getString(R.string.maxhz_aot_no_user_apps), Toast.LENGTH_SHORT).show()
                         } else {
-                            AotCompileService.start(context, "用户应用全量加速", "speed-profile", apps)
-                            Toast.makeText(context, "已启动后台编译 (${apps.size} 个应用)", Toast.LENGTH_SHORT).show()
+                            AotCompileService.start(context, context.getString(R.string.maxhz_aot_all_user_job), "speed-profile", apps)
+                            Toast.makeText(context, context.getString(R.string.maxhz_aot_started_toast, apps.size), Toast.LENGTH_SHORT).show()
                         }
                     }
                 }
             )
             GlassPillButton(
-                text = "一键深度清理系统缓存",
+                text = stringResource(R.string.maxhz_trim_cache_btn),
                 isDark = effectiveDark,
                 style = GlassButtonStyle.Regular,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
                     showAotDialog = false
-                    runAction("已完成系统缓存清理") { MaxHzController.applyMQuickTrim() }
+                    runAction(context.getString(R.string.maxhz_trim_cache_toast)) { MaxHzController.applyMQuickTrim() }
                 }
             )
             GlassPillButton(
-                text = "重置预编译缓存 (--reset)",
+                text = stringResource(R.string.maxhz_aot_reset_btn),
                 isDark = effectiveDark,
                 style = GlassButtonStyle.Danger,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
                     showAotDialog = false
-                    runAction("已重置系统预编译缓存") { MaxHzController.restoreMDexopt() }
+                    runAction(context.getString(R.string.maxhz_aot_reset_toast)) { MaxHzController.restoreMDexopt() }
                 }
             )
         }
@@ -1107,24 +1107,24 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
     if (showGeekLabDialog) {
         CenteredAppDialog(
             show = true,
-            title = "极客维护工具箱",
-            summary = "高阶权限豁免、Doze 白名单与调度诊断",
+            title = stringResource(R.string.maxhz_geek_lab_title),
+            summary = stringResource(R.string.maxhz_geek_dialog_summary),
             onDismissRequest = { showGeekLabDialog = false }
         ) {
             GlassPillButton(
-                text = "一键解除受限设置 & 授予自愈权限",
+                text = stringResource(R.string.maxhz_geek_unlock_restricted_btn),
                 isDark = effectiveDark,
                 style = GlassButtonStyle.Prominent(primaryColor),
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
                     showGeekLabDialog = false
-                    runAction("已通过特权通道解除受限设置并授予辅助权限") {
+                    runAction(context.getString(R.string.maxhz_geek_unlock_restricted_toast)) {
                         MaxHzController.grantSupportPermissions()
                     }
                 }
             )
             GlassPillButton(
-                text = "Doze 电池优化白名单管理",
+                text = stringResource(R.string.maxhz_geek_doze_whitelist_btn),
                 isDark = effectiveDark,
                 style = GlassButtonStyle.Regular,
                 modifier = Modifier.fillMaxWidth(),
@@ -1134,17 +1134,17 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                 }
             )
             GlassPillButton(
-                text = "一键深度清理系统缓存",
+                text = stringResource(R.string.maxhz_trim_cache_btn),
                 isDark = effectiveDark,
                 style = GlassButtonStyle.Regular,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
                     showGeekLabDialog = false
-                    runAction("已完成系统缓存清理") { MaxHzController.applyMQuickTrim() }
+                    runAction(context.getString(R.string.maxhz_trim_cache_toast)) { MaxHzController.applyMQuickTrim() }
                 }
             )
             GlassPillButton(
-                text = "查看系统刷新率与调度快照",
+                text = stringResource(R.string.maxhz_geek_snapshot_btn),
                 isDark = effectiveDark,
                 style = GlassButtonStyle.Regular,
                 modifier = Modifier.fillMaxWidth(),
@@ -1156,8 +1156,8 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                             runCatching { MaxHzController.readStatus() }.getOrNull()
                         }
                         busy = false
-                        infoDialogTitle = "系统环境与调度状态快照"
-                        infoDialogText = status?.out?.ifBlank { status.err }?.trim() ?: "无法读取（请确认 Shizuku 正在运行）"
+                        infoDialogTitle = context.getString(R.string.maxhz_geek_snapshot_title)
+                        infoDialogText = status?.out?.ifBlank { status.err }?.trim() ?: context.getString(R.string.maxhz_read_failed_shizuku)
                     }
                 }
             )
@@ -1176,8 +1176,8 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
     if (showRestoreConfirmDialog) {
         CenteredAppDialog(
             show = true,
-            title = "恢复所有系统原厂默认",
-            summary = "将还原所有刷新率规则、省电模式、Doze 参数、墓碑冻结、充电保护、旁路供电与唤醒护栏，是否继续？",
+            title = stringResource(R.string.maxhz_restore_confirm_title),
+            summary = stringResource(R.string.maxhz_restore_confirm_summary),
             onDismissRequest = { showRestoreConfirmDialog = false }
         ) {
             Row(
@@ -1185,14 +1185,14 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 GlassPillButton(
-                    text = "取消",
+                    text = stringResource(R.string.common_cancel),
                     isDark = effectiveDark,
                     style = GlassButtonStyle.Regular,
                     modifier = Modifier.weight(1f),
                     onClick = { showRestoreConfirmDialog = false }
                 )
                 GlassPillButton(
-                    text = "确认恢复",
+                    text = stringResource(R.string.maxhz_restore_confirm_btn),
                     isDark = effectiveDark,
                     style = GlassButtonStyle.Danger,
                     modifier = Modifier.weight(1f),
@@ -1200,7 +1200,7 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                         showRestoreConfirmDialog = false
                         val allNightPkgs = (nightWakeupPackages + MaxHzPrefs.nightWakeupGuardAppliedPackages(context)).distinct()
                         runAction(
-                            successMsg = "已恢复所有系统原厂默认设置",
+                            successMsg = context.getString(R.string.maxhz_restore_done_toast),
                             onSuccess = {
                                 MaxHzPrefs.setControlEnabled(context, false)
                                 MaxHzPrefs.setCompatibleSaverEnabled(context, false)
@@ -1242,7 +1242,7 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
                     .verticalScroll(rememberScrollState())
             )
             GlassPillButton(
-                text = "确定",
+                text = stringResource(R.string.common_ok),
                 isDark = effectiveDark,
                 style = GlassButtonStyle.Prominent(primaryColor),
                 modifier = Modifier.fillMaxWidth(),
@@ -1275,7 +1275,7 @@ private fun GameAutoConfigDialog(
 
     CenteredAppDialog(
         show = true,
-        title = "游戏自动高刷加速配置",
+        title = stringResource(R.string.maxhz_game_cfg_title),
         onDismissRequest = onDismiss
     ) {
         Column(
@@ -1284,12 +1284,12 @@ private fun GameAutoConfigDialog(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("进入游戏目标档位", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            Text(stringResource(R.string.maxhz_game_cfg_profile_label), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(
-                    MaxHzPrefs.GAME_PROFILE_PERFORMANCE to "游戏满血",
-                    MaxHzPrefs.GAME_PROFILE_SAVER to "省电高刷",
-                    MaxHzPrefs.GAME_PROFILE_DEFAULT to "系统默认"
+                    MaxHzPrefs.GAME_PROFILE_PERFORMANCE to stringResource(R.string.maxhz_mode_game),
+                    MaxHzPrefs.GAME_PROFILE_SAVER to stringResource(R.string.maxhz_mode_saver),
+                    MaxHzPrefs.GAME_PROFILE_DEFAULT to stringResource(R.string.maxhz_mode_default)
                 ).forEach { (key, label) ->
                     FilterChip(
                         selected = profile == key,
@@ -1307,7 +1307,7 @@ private fun GameAutoConfigDialog(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("进游戏自动开启旁路供电", fontSize = 13.5.sp, color = MiuixTheme.colorScheme.onSurface)
+                Text(stringResource(R.string.maxhz_game_cfg_bypass), fontSize = 13.5.sp, color = MiuixTheme.colorScheme.onSurface)
                 Switch(
                     checked = bypass,
                     onCheckedChange = {
@@ -1322,7 +1322,7 @@ private fun GameAutoConfigDialog(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("进游戏放宽温控限制", fontSize = 13.5.sp, color = MiuixTheme.colorScheme.onSurface)
+                Text(stringResource(R.string.maxhz_game_cfg_thermal), fontSize = 13.5.sp, color = MiuixTheme.colorScheme.onSurface)
                 Switch(
                     checked = thermal,
                     onCheckedChange = {
@@ -1332,7 +1332,7 @@ private fun GameAutoConfigDialog(
                 )
             }
 
-            Text("退出游戏恢复延迟", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            Text(stringResource(R.string.maxhz_game_cfg_exit_delay), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(30, 60, 120).forEach { sec ->
                     FilterChip(
@@ -1341,7 +1341,7 @@ private fun GameAutoConfigDialog(
                             delaySec = sec
                             MaxHzPrefs.setGameAutoPerformanceExitDelaySeconds(context, sec)
                         },
-                        label = { Text("${sec}秒") }
+                        label = { Text(stringResource(R.string.maxhz_seconds_short, sec)) }
                     )
                 }
             }
@@ -1353,9 +1353,9 @@ private fun GameAutoConfigDialog(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("监控游戏名单 (${pkgSet.size})", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                Text(stringResource(R.string.maxhz_game_cfg_list_label, pkgSet.size), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                 GlassPillButton(
-                    text = "选择已装应用",
+                    text = stringResource(R.string.maxhz_pick_installed_apps),
                     isDark = isDark,
                     style = GlassButtonStyle.Regular,
                     onClick = { showPicker = true }
@@ -1370,12 +1370,12 @@ private fun GameAutoConfigDialog(
                 OutlinedTextField(
                     value = manualPkg,
                     onValueChange = { manualPkg = it.trim() },
-                    placeholder = { Text("手动输入包名") },
+                    placeholder = { Text(stringResource(R.string.maxhz_manual_pkg_hint)) },
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
                 GlassPillButton(
-                    text = "添加",
+                    text = stringResource(R.string.common_add),
                     isDark = isDark,
                     style = GlassButtonStyle.Prominent(primaryColor),
                     enabled = MaxHzPrefs.isValidPackageName(manualPkg),
@@ -1389,7 +1389,7 @@ private fun GameAutoConfigDialog(
 
             if (pkgSet.isEmpty()) {
                 Text(
-                    "尚未添加游戏包名，点击上方按钮选择已安装游戏。",
+                    stringResource(R.string.maxhz_game_cfg_empty),
                     fontSize = 12.sp,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                 )
@@ -1413,14 +1413,14 @@ private fun GameAutoConfigDialog(
                                 pkgSet = MaxHzPrefs.gameAutoPerformancePackages(context)
                             }
                         ) {
-                            Icon(Icons.Outlined.Delete, contentDescription = "移除")
+                            Icon(Icons.Outlined.Delete, contentDescription = stringResource(R.string.common_remove))
                         }
                     }
                 }
             }
         }
         GlassPillButton(
-            text = "完成",
+            text = stringResource(R.string.common_done),
             isDark = isDark,
             style = GlassButtonStyle.Prominent(primaryColor),
             modifier = Modifier.fillMaxWidth(),
@@ -1433,7 +1433,7 @@ private fun GameAutoConfigDialog(
             context = context,
             isDark = isDark,
             primaryColor = primaryColor,
-            title = "选择游戏应用",
+            title = stringResource(R.string.maxhz_pick_games_title),
             initialSelected = pkgSet,
             onConfirm = { chosen ->
                 MaxHzPrefs.setGameAutoPerformancePackages(context, chosen)
@@ -1460,7 +1460,7 @@ private fun NightWakeupGuardDialog(
 
     CenteredAppDialog(
         show = true,
-        title = "息屏异常唤醒扫描与护栏",
+        title = stringResource(R.string.maxhz_night_dialog_title),
         onDismissRequest = onDismiss
     ) {
         Column(
@@ -1474,7 +1474,7 @@ private fun NightWakeupGuardDialog(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 GlassPillButton(
-                    text = if (scanning) "扫描中..." else "扫描高频唤醒源",
+                    text = stringResource(if (scanning) R.string.maxhz_night_scanning else R.string.maxhz_night_scan_btn),
                     isDark = isDark,
                     style = GlassButtonStyle.Prominent(primaryColor),
                     enabled = !scanning,
@@ -1486,12 +1486,12 @@ private fun NightWakeupGuardDialog(
                                 runCatching { MaxHzController.scanNightWakeupSuggestions() }.getOrNull()
                             }
                             scanning = false
-                            scanOutput = res?.out?.ifBlank { res.err }?.trim() ?: "扫描失败，请确认 Shizuku 正在运行"
+                            scanOutput = res?.out?.ifBlank { res.err }?.trim() ?: context.getString(R.string.maxhz_night_scan_failed)
                         }
                     }
                 )
                 GlassPillButton(
-                    text = "管理名单",
+                    text = stringResource(R.string.maxhz_manage_list_btn),
                     isDark = isDark,
                     style = GlassButtonStyle.Regular,
                     onClick = { showPicker = true }
@@ -1509,9 +1509,9 @@ private fun NightWakeupGuardDialog(
                 )
             }
 
-            Text("当前护栏名单 (${guardPackages.size})", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            Text(stringResource(R.string.maxhz_night_list_label, guardPackages.size), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
             if (guardPackages.isEmpty()) {
-                Text("暂无已管控包名。", fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                Text(stringResource(R.string.maxhz_night_list_empty), fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
             } else {
                 guardPackages.forEach { pkg ->
                     Row(
@@ -1535,14 +1535,14 @@ private fun NightWakeupGuardDialog(
                                 }
                             }
                         ) {
-                            Icon(Icons.Outlined.Delete, contentDescription = "移出")
+                            Icon(Icons.Outlined.Delete, contentDescription = stringResource(R.string.common_remove))
                         }
                     }
                 }
             }
         }
         GlassPillButton(
-            text = "完成",
+            text = stringResource(R.string.common_done),
             isDark = isDark,
             style = GlassButtonStyle.Prominent(primaryColor),
             modifier = Modifier.fillMaxWidth(),
@@ -1555,7 +1555,7 @@ private fun NightWakeupGuardDialog(
             context = context,
             isDark = isDark,
             primaryColor = primaryColor,
-            title = "选择唤醒护栏应用",
+            title = stringResource(R.string.maxhz_pick_night_apps_title),
             initialSelected = guardPackages.toSet(),
             onConfirm = { chosen ->
                 MaxHzPrefs.setNightWakeupGuardPackages(context, chosen)
@@ -1597,25 +1597,25 @@ private fun AotAppPickerDialog(
 
     CenteredAppDialog(
         show = true,
-        title = "自选应用预编译 (${selected.size})",
+        title = stringResource(R.string.maxhz_aot_picker_title, selected.size),
         onDismissRequest = onDismiss
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
                 selected = mode == "speed-profile",
                 onClick = { mode = "speed-profile" },
-                label = { Text("均衡 (speed-profile)") }
+                label = { Text(stringResource(R.string.maxhz_aot_mode_profile)) }
             )
             FilterChip(
                 selected = mode == "speed",
                 onClick = { mode = "speed" },
-                label = { Text("极限 (speed)") }
+                label = { Text(stringResource(R.string.maxhz_aot_mode_speed)) }
             )
         }
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("搜索应用名或包名") },
+            placeholder = { Text(stringResource(R.string.maxhz_search_app_hint)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
@@ -1647,22 +1647,22 @@ private fun AotAppPickerDialog(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             GlassPillButton(
-                text = "取消",
+                text = stringResource(R.string.common_cancel),
                 isDark = isDark,
                 style = GlassButtonStyle.Regular,
                 modifier = Modifier.weight(1f),
                 onClick = onDismiss
             )
             GlassPillButton(
-                text = "开始编译",
+                text = stringResource(R.string.maxhz_aot_start_btn),
                 isDark = isDark,
                 style = GlassButtonStyle.Prominent(primaryColor),
                 enabled = selected.isNotEmpty(),
                 modifier = Modifier.weight(1f),
                 onClick = {
                     val chosen = apps.filter { it.first in selected }
-                    AotCompileService.start(context, "自选应用预编译", mode, chosen)
-                    Toast.makeText(context, "已开始编译 ${chosen.size} 个应用", Toast.LENGTH_SHORT).show()
+                    AotCompileService.start(context, context.getString(R.string.maxhz_aot_picker_job), mode, chosen)
+                    Toast.makeText(context, context.getString(R.string.maxhz_aot_picker_started_toast, chosen.size), Toast.LENGTH_SHORT).show()
                     onDismiss()
                 }
             )
@@ -1703,7 +1703,7 @@ private fun DozeWhitelistDialog(
 
     CenteredAppDialog(
         show = true,
-        title = "Doze 电池优化白名单 (${whitelist.size})",
+        title = stringResource(R.string.maxhz_doze_wl_title, whitelist.size),
         onDismissRequest = onDismiss
     ) {
         Row(
@@ -1714,12 +1714,12 @@ private fun DozeWhitelistDialog(
             OutlinedTextField(
                 value = pkgInput,
                 onValueChange = { pkgInput = it.trim() },
-                placeholder = { Text("输入包名加入白名单") },
+                placeholder = { Text(stringResource(R.string.maxhz_doze_wl_hint)) },
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
             GlassPillButton(
-                text = "加入",
+                text = stringResource(R.string.common_add),
                 isDark = isDark,
                 style = GlassButtonStyle.Prominent(primaryColor),
                 enabled = MaxHzPrefs.isValidPackageName(pkgInput),
@@ -1760,14 +1760,14 @@ private fun DozeWhitelistDialog(
                                 reload()
                             }
                         }) {
-                            Icon(Icons.Outlined.Delete, contentDescription = "移出")
+                            Icon(Icons.Outlined.Delete, contentDescription = stringResource(R.string.common_remove))
                         }
                     }
                 }
             }
         }
         GlassPillButton(
-            text = "关闭",
+            text = stringResource(R.string.common_close),
             isDark = isDark,
             style = GlassButtonStyle.Regular,
             modifier = Modifier.fillMaxWidth(),
@@ -1814,7 +1814,7 @@ internal fun InstalledAppMultiPickerDialog(
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("搜索应用名或包名") },
+            placeholder = { Text(stringResource(R.string.maxhz_search_app_hint)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
@@ -1846,14 +1846,14 @@ internal fun InstalledAppMultiPickerDialog(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             GlassPillButton(
-                text = "取消",
+                text = stringResource(R.string.common_cancel),
                 isDark = isDark,
                 style = GlassButtonStyle.Regular,
                 modifier = Modifier.weight(1f),
                 onClick = onDismiss
             )
             GlassPillButton(
-                text = "确定",
+                text = stringResource(R.string.common_ok),
                 isDark = isDark,
                 style = GlassButtonStyle.Prominent(primaryColor),
                 modifier = Modifier.weight(1f),
