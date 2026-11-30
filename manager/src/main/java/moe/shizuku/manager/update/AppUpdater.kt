@@ -16,15 +16,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import moe.shizuku.manager.BuildConfig
 import moe.shizuku.manager.ShizukuSettings
-import org.json.JSONObject
+import org.json.JSONArray
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * 轻量化 GitHub Release 应用内检查更新与下载安装器。
- * - 零第三方网络/序列化大依赖：仅使用原生 HttpURLConnection + org.json.JSONObject + 系统 DownloadManager。
- * - 绝不触碰 Shizuku 核心启动与保活目录。
+ * 轻量化 GitHub Release 手表版应用内检查更新与下载安装器。
+ * - 零第三方网络/序列化大依赖：仅使用原生 HttpURLConnection + org.json.JSONArray + 系统 DownloadManager。
+ * - 严格防串包：仅筛选包含 watch 且以 .apk 结尾的非草稿 Release 资产，绝不下载手机版 APK。
  */
 object AppUpdater {
 
@@ -33,8 +33,8 @@ object AppUpdater {
     private const val AUTO_CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L
 
     private const val GITHUB_REPO = "WEIHEWU/shizuku-sam"
-    private const val API_LATEST_RELEASE = "https://api.github.com/repos/$GITHUB_REPO/releases/latest"
-    const val RELEASES_PAGE_URL = "https://github.com/$GITHUB_REPO/releases/latest"
+    private const val API_RELEASES = "https://api.github.com/repos/$GITHUB_REPO/releases?per_page=10"
+    const val RELEASES_PAGE_URL = "https://github.com/$GITHUB_REPO/releases"
     private const val TIMEOUT_MS = 8000
 
     data class ReleaseInfo(
@@ -81,48 +81,56 @@ object AppUpdater {
 
     suspend fun checkForUpdate(): Result<ReleaseInfo?> = withContext(Dispatchers.IO) {
         runCatching {
-            val jsonText = httpGetText(API_LATEST_RELEASE)
-            val json = JSONObject(jsonText)
-            val rawTag = json.optString("tag_name", "").trim()
-            if (rawTag.isEmpty()) return@runCatching null
+            val jsonText = httpGetText(API_RELEASES)
+            val releases = JSONArray(jsonText)
 
-            val versionName = rawTag.removePrefix("v").removePrefix("V")
-            val title = json.optString("name", rawTag).ifBlank { "Shizuku Sam v$versionName" }
-            val body = json.optString("body", "").trim().ifBlank { "性能优化与问题修复。" }
-            val htmlUrl = json.optString("html_url", RELEASES_PAGE_URL).ifBlank { RELEASES_PAGE_URL }
+            for (i in 0 until releases.length()) {
+                val json = releases.optJSONObject(i) ?: continue
+                if (json.optBoolean("draft", false)) continue
 
-            var downloadUrl = ""
-            var assetSize = 0L
-            val assets = json.optJSONArray("assets")
-            if (assets != null) {
-                for (i in 0 until assets.length()) {
-                    val asset = assets.optJSONObject(i) ?: continue
+                val assets = json.optJSONArray("assets") ?: continue
+                var downloadUrl = ""
+                var assetSize = 0L
+                for (j in 0 until assets.length()) {
+                    val asset = assets.optJSONObject(j) ?: continue
                     val name = asset.optString("name", "")
+                    val lower = name.lowercase()
                     val url = asset.optString("browser_download_url", "")
-                    if (name.endsWith(".apk", ignoreCase = true) && url.isNotEmpty()) {
+                    if (lower.contains("watch") && lower.endsWith(".apk") && url.isNotEmpty()) {
                         downloadUrl = url
                         assetSize = asset.optLong("size", 0L)
                         break
                     }
                 }
-            }
-            if (downloadUrl.isEmpty()) {
-                downloadUrl = "https://github.com/$GITHUB_REPO/releases/download/$rawTag/Shizuku-Sam-v$versionName.apk"
-            }
+                if (downloadUrl.isEmpty()) continue
 
-            if (isNewerVersion(versionName, currentVersionName())) {
-                ReleaseInfo(
-                    tagName = rawTag,
-                    versionName = versionName,
-                    title = title,
-                    changelog = formatChangelog(body),
-                    downloadUrl = downloadUrl,
-                    assetSize = assetSize,
-                    htmlUrl = htmlUrl
-                )
-            } else {
-                null
+                val rawTag = json.optString("tag_name", "").trim()
+                if (rawTag.isEmpty()) return@runCatching null
+
+                val versionName = rawTag
+                    .removePrefix("watch-")
+                    .removePrefix("Watch-")
+                    .removePrefix("v")
+                    .removePrefix("V")
+                val title = json.optString("name", rawTag).ifBlank { "Shizuku Sam Watch v$versionName" }
+                val body = json.optString("body", "").trim().ifBlank { "性能优化与问题修复。" }
+                val htmlUrl = json.optString("html_url", RELEASES_PAGE_URL).ifBlank { RELEASES_PAGE_URL }
+
+                return@runCatching if (isNewerVersion(versionName, currentVersionName())) {
+                    ReleaseInfo(
+                        tagName = rawTag,
+                        versionName = versionName,
+                        title = title,
+                        changelog = formatChangelog(body),
+                        downloadUrl = downloadUrl,
+                        assetSize = assetSize,
+                        htmlUrl = htmlUrl
+                    )
+                } else {
+                    null
+                }
             }
+            null
         }
     }
 
@@ -229,7 +237,7 @@ object AppUpdater {
             }
         }
 
-        val fileName = "Shizuku-Sam-v${release.versionName}.apk"
+        val fileName = "Shizuku-Sam-Watch-v${release.versionName}.apk"
         val destFile = File(downloadsDir, fileName)
 
         val dm = appContext.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
@@ -239,7 +247,7 @@ object AppUpdater {
         }
 
         val request = DownloadManager.Request(Uri.parse(release.downloadUrl)).apply {
-            setTitle("Shizuku Sam v${release.versionName}")
+            setTitle("Shizuku Sam Watch v${release.versionName}")
             setDescription("正在下载安装包...")
             setMimeType("application/vnd.android.package-archive")
             setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)

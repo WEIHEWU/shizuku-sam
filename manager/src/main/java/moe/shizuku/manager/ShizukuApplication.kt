@@ -8,7 +8,6 @@ import androidx.appcompat.app.AppCompatDelegate
 import com.topjohnwu.superuser.Shell
 import moe.shizuku.manager.ktx.logd
 import moe.shizuku.manager.ktx.isUserUnlockedCompat
-import moe.shizuku.manager.maxhz.MaxHzService
 import moe.shizuku.manager.receiver.UserUnlockedStarter
 import moe.shizuku.manager.receiver.WatchdogAlarmReceiver
 import moe.shizuku.manager.service.WatchdogService
@@ -86,10 +85,6 @@ class ShizukuApplication : Application() {
         // would lose the backstop until its next reboot, which is exactly the kind of window the
         // backstop exists to close. Safe to call when the watchdog is off - it checks.
         WatchdogAlarmReceiver.schedule(context)
-
-        if (context.isUserUnlockedCompat()) {
-            runCatching { MaxHzService.sync(context) }
-        }
     }
 
     /**

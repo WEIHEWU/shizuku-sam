@@ -133,7 +133,7 @@ class AdbPairDialogFragment : DialogFragment() {
         super.onStart()
         dialog?.window?.let { win ->
             win.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            win.setDimAmount(moe.shizuku.manager.maxhz.GLASS_DIALOG_SCRIM_ALPHA)
+            win.setDimAmount(0.6f)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 win.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
                 val blurPx = (28f * resources.displayMetrics.density).toInt()

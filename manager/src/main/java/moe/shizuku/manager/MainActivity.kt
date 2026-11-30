@@ -8,12 +8,11 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.FragmentActivity
 import moe.shizuku.manager.adb.AdbPairingService
 import moe.shizuku.manager.receiver.ShizukuReceiverStarter
-import moe.shizuku.manager.ui.ShizukuApp
+import moe.shizuku.manager.ui.watch.WatchApp
 import moe.shizuku.manager.utils.AppLocale
 
 class MainActivity : FragmentActivity() {
@@ -41,12 +40,11 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
         handleIntent(intent)
         requestNotificationPermission()
 
         setContent {
-            ShizukuApp()
+            WatchApp()
         }
     }
 

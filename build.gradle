@@ -31,5 +31,5 @@ def baseVersionName = "14.0.41"
 def isBeta = project.hasProperty("beta")
 ext {
     versionCode = 140041
-    versionName = "${baseVersionName}${if (isBeta) "-beta" else ""}-next"
+    versionName = "${baseVersionName}${if (isBeta) "-beta" else ""}-watch"
 }

@@ -7,7 +7,6 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission
         android:name="android.permission.WRITE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
@@ -56,6 +55,7 @@
         android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
 
+    <uses-feature android:name="android.hardware.type.watch" />
     <uses-feature
         android:name="android.hardware.touchscreen"
         android:required="false" />
@@ -102,12 +102,6 @@
 
     <queries>
         <package android:name="moe.shizuku.privileged.api" />
-
-        <!-- Without this, Android 11+ hides every other app's accessibility service and the
-             manager would be a list of this app's own. -->
-        <intent>
-            <action android:name="android.accessibilityservice.AccessibilityService" />
-        </intent>
     </queries>
 
     <application
@@ -128,9 +122,14 @@
         tools:remove="android:appComponentFactory"
         tools:targetApi="33">
 
+        <meta-data
+            android:name="com.google.android.wearable.standalone"
+            android:value="true" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:theme="@style/Theme.Watch"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -187,77 +186,6 @@
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="shortService" />
-
-        <service
-            android:name=".maxhz.MaxHzService"
-            android:enabled="true"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Maintains user-configured refresh rate, battery protection, and standby guard rules in the background." />
-        </service>
-
-        <service
-            android:name=".maxhz.MaxHzAccessibilityService"
-            android:label="@string/accessibility_service_unified_label"
-            android:description="@string/accessibility_service_unified_description"
-            android:enabled="true"
-            android:exported="true"
-            android:directBootAware="true"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/maxhz_accessibility_service" />
-        </service>
-
-        <service
-            android:name=".maxhz.MaxHzFpsMonitorService"
-            android:enabled="true"
-            android:exported="false" />
-
-        <service
-            android:name=".maxhz.AotCompileService"
-            android:enabled="true"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
-
-        <service
-            android:name=".maxhz.OutdoorModeTileService"
-            android:exported="true"
-            android:icon="@drawable/ic_maxhz_sun_24"
-            android:label="户外模式"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
-                android:value="true" />
-            <meta-data
-                android:name="android.service.quicksettings.TILE_CATEGORY"
-                android:value="android.service.quicksettings.CATEGORY_DISPLAY" />
-        </service>
-
-        <service
-            android:name=".maxhz.GameModeTileService"
-            android:exported="true"
-            android:icon="@drawable/ic_maxhz_speed_24"
-            android:label="游戏模式"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
-                android:value="true" />
-            <meta-data
-                android:name="android.service.quicksettings.TILE_CATEGORY"
-                android:value="android.service.quicksettings.CATEGORY_DISPLAY" />
-        </service>
 
         <service
             android:name=".service.WatchdogService"
