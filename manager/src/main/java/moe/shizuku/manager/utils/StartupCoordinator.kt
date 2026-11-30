@@ -128,10 +128,12 @@ object StartupCoordinator {
     private fun onBinderReceived() {
         inFlight.set(false)
         inFlightAcquiredAtMs.set(0L)
+        setRetryStoppedPersisted(false)
         _state.update {
             it.copy(
                 phase = Phase.RUNNING,
                 inFlightMode = null,
+                retryStoppedByUser = false,
                 autoRetryCount = 0,
                 nextRetryAtMs = 0L
             )
@@ -218,10 +220,12 @@ object StartupCoordinator {
     fun onStartSucceeded(mode: String) {
         inFlight.set(false)
         inFlightAcquiredAtMs.set(0L)
+        setRetryStoppedPersisted(false)
         _state.update {
             it.copy(
                 phase = Phase.RUNNING,
                 inFlightMode = null,
+                retryStoppedByUser = false,
                 autoRetryCount = 0,
                 nextRetryAtMs = 0L,
                 lastFailureReason = FailureReason.NONE,

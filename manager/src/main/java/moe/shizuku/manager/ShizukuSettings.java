@@ -109,7 +109,7 @@ public class ShizukuSettings {
     }
 
     public static boolean isKeepStartOnBoot() {
-        return getPreferences() != null && getPreferences().getBoolean(KEEP_START_ON_BOOT, false);
+        return getPreferences() == null || getPreferences().getBoolean(KEEP_START_ON_BOOT, true);
     }
 
     public static void setLastLaunchMode(@LaunchMethod int method) {
@@ -143,10 +143,11 @@ public class ShizukuSettings {
     public static void setLastSettledState(@NonNull String stateName) {
         SharedPreferences.Editor editor = getPreferences().edit()
                 .putString(KEY_LAST_SETTLED_STATE, stateName);
+        // Only promote LAST_SETTLED_STATE_RUNNING on RUNNING; never clear it on transient
+        // State.STOPPED (e.g. failed early-boot attempt). Manual stop clears it explicitly via
+        // setLastSettledStateRunning(false).
         if ("RUNNING".equals(stateName)) {
             editor.putBoolean(LAST_SETTLED_STATE_RUNNING, true);
-        } else if ("STOPPED".equals(stateName)) {
-            editor.putBoolean(LAST_SETTLED_STATE_RUNNING, false);
         }
         editor.apply();
     }

@@ -22,8 +22,8 @@ import rikka.shizuku.Shizuku
 object ReconnectTrigger {
 
     private const val TAG = "ReconnectTrigger"
-    private const val DEBOUNCE_MS = 15_000L
-    private const val COLD_START_GRACE_MS = 5_000L
+    private const val DEBOUNCE_MS = 8_000L
+    private const val COLD_START_GRACE_MS = 2_000L
     private const val WIFI_KEY = "adb_wifi_enabled"
 
     @Volatile
@@ -44,6 +44,9 @@ object ReconnectTrigger {
     @Volatile
     private var lanNetwork: Network? = null
 
+    @Volatile
+    private var lanReady = false
+
     @Synchronized
     fun install(context: Context) {
         if (registered) return
@@ -61,13 +64,15 @@ object ReconnectTrigger {
                                 caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
                         if (lan) lanNetwork = network
                         if (lan && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)) {
-                            maybeReconnect(app)
+                            lanReady = true
+                            maybeReconnect(app, force = false, reason = "network_callback")
                         }
                     }
 
                     override fun onLost(network: Network) {
                         if (network != lanNetwork) return
                         lanNetwork = null
+                        lanReady = false
                         StartupCoordinator.recordEvent("WIFI_LOST", "running=${ShizukuStateMachine.isRunning()}")
                     }
                 }
@@ -77,25 +82,43 @@ object ReconnectTrigger {
         }.onFailure { Log.w(TAG, "Could not register reconnect trigger", it) }
     }
 
-    private fun maybeReconnect(context: Context) {
-        val sinceInstall = SystemClock.elapsedRealtime() - installedAt
-        if (sinceInstall < COLD_START_GRACE_MS) {
-            if (!graceRecheckPosted) {
-                graceRecheckPosted = true
-                Handler(Looper.getMainLooper()).postDelayed(
-                    { runCatching { maybeReconnect(context) } },
-                    COLD_START_GRACE_MS - sinceInstall
-                )
-            }
+    fun onUserUnlocked(context: Context) {
+        maybeReconnect(context.applicationContext, force = true, reason = "user_unlocked")
+    }
+
+    private fun maybeReconnect(
+        context: Context,
+        force: Boolean = false,
+        reason: String = "network_callback"
+    ) {
+        val um = context.getSystemService(UserManager::class.java)
+        if (um != null && !um.isUserUnlocked) {
+            StartupCoordinator.recordEvent("RECONNECT_DEFER", "reason=user_locked trigger=$reason lanReady=$lanReady")
             return
         }
 
+        if (!force) {
+            val sinceInstall = SystemClock.elapsedRealtime() - installedAt
+            if (sinceInstall < COLD_START_GRACE_MS) {
+                if (!graceRecheckPosted) {
+                    graceRecheckPosted = true
+                    Handler(Looper.getMainLooper()).postDelayed(
+                        {
+                            graceRecheckPosted = false
+                            runCatching { maybeReconnect(context, force = false, reason = "grace_recheck") }
+                        },
+                        COLD_START_GRACE_MS - sinceInstall
+                    )
+                }
+                return
+            }
+        }
+
         val now = System.currentTimeMillis()
-        if (now - lastAttemptAt < DEBOUNCE_MS) return
+        if (!force && now - lastAttemptAt < DEBOUNCE_MS) return
 
         restoreWirelessDebuggingIfDropped(context)
 
-        val um = context.getSystemService(UserManager::class.java)
         val eligible = runCatching {
             val autoWanted = (ShizukuSettings.isKeepStartOnBoot() || ShizukuSettings.getWatchdog()) &&
                 ShizukuSettings.isLastSettledStateRunning() &&
@@ -114,15 +137,20 @@ object ReconnectTrigger {
                 modeSupported &&
                 !ShizukuStateMachine.isRunning() &&
                 !Shizuku.pingBinder() &&
-                ShizukuStateMachine.get() != ShizukuStateMachine.State.STARTING &&
-                (um == null || um.isUserUnlocked)
+                ShizukuStateMachine.get() != ShizukuStateMachine.State.STARTING
         }.getOrDefault(false)
 
-        if (!eligible) return
+        if (!eligible) {
+            StartupCoordinator.recordEvent(
+                "RECONNECT_CHECK",
+                "eligible=false trigger=$reason lanReady=$lanReady keepBoot=${ShizukuSettings.isKeepStartOnBoot()} watchdog=${ShizukuSettings.getWatchdog()} lastRunning=${ShizukuSettings.isLastSettledStateRunning()} stoppedByUser=${StartupCoordinator.isAutoRetryStopped()} state=${ShizukuStateMachine.get()}"
+            )
+            return
+        }
 
         lastAttemptAt = now
-        Log.i(TAG, "Wi-Fi available while Shizuku is not running - retrying start")
-        StartupCoordinator.recordEvent("WIFI_RECONNECT", "triggering ShizukuReceiverStarter.start")
+        Log.i(TAG, "Wi-Fi/unlock available while Shizuku is not running - retrying start ($reason)")
+        StartupCoordinator.recordEvent("WIFI_RECONNECT", "trigger=$reason lanReady=$lanReady -> ShizukuReceiverStarter.start")
         runCatching { ShizukuReceiverStarter.start(context, forceStart = false) }
             .onFailure { Log.w(TAG, "Reconnect start failed", it) }
     }

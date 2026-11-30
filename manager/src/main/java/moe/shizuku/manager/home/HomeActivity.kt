@@ -160,6 +160,7 @@ abstract class HomeActivity : MaxHzActivity() {
     private var lastRecordedThemeKey: String? = null
     @Volatile private var isModeSwitching = false
     @Volatile private var rootAutoStartAttempted = false
+    @Volatile private var adbAutoStartAttempted = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -2358,16 +2359,28 @@ abstract class HomeActivity : MaxHzActivity() {
                 isHotspotActiveState.value = hotspot
                 activeAdbPortState.intValue = resolvedPort
             }
-            if (!Shizuku.pingBinder() && !rootAutoStartAttempted && rootAvail) {
+            if (!Shizuku.pingBinder()) {
                 val launchMode = ShizukuSettings.getLastLaunchMode()
                 val isKeepBoot = ShizukuSettings.isKeepStartOnBoot()
-                val shouldAutoStartRoot =
-                    (launchMode == ShizukuSettings.LaunchMethod.ROOT && ShizukuSettings.isLastSettledStateRunning()) ||
-                        (launchMode == ShizukuSettings.LaunchMethod.UNKNOWN && isKeepBoot)
-                if (shouldAutoStartRoot) {
-                    rootAutoStartAttempted = true
-                    Log.i(AppConstants.TAG, "Auto-launching Shizuku with Root on HomeActivity startup")
-                    moe.shizuku.manager.receiver.ShizukuReceiverStarter.start(applicationContext, forceStart = true)
+                if (!rootAutoStartAttempted && rootAvail) {
+                    val shouldAutoStartRoot =
+                        (launchMode == ShizukuSettings.LaunchMethod.ROOT && ShizukuSettings.isLastSettledStateRunning()) ||
+                            (launchMode == ShizukuSettings.LaunchMethod.UNKNOWN && isKeepBoot)
+                    if (shouldAutoStartRoot) {
+                        rootAutoStartAttempted = true
+                        Log.i(AppConstants.TAG, "Auto-launching Shizuku with Root on HomeActivity startup")
+                        moe.shizuku.manager.receiver.ShizukuReceiverStarter.start(applicationContext, forceStart = true)
+                    }
+                } else if (!adbAutoStartAttempted && launchMode == ShizukuSettings.LaunchMethod.ADB) {
+                    val shouldAutoStartAdb = (isKeepBoot || ShizukuSettings.getWatchdog()) &&
+                        ShizukuSettings.isLastSettledStateRunning() &&
+                        !StartupCoordinator.isAutoRetryStopped()
+                    if (shouldAutoStartAdb) {
+                        adbAutoStartAttempted = true
+                        Log.i(AppConstants.TAG, "Auto-launching Shizuku with ADB on HomeActivity startup")
+                        StartupCoordinator.recordEvent("HOME_AUTO_START", "mode=ADB -> ShizukuReceiverStarter.start")
+                        moe.shizuku.manager.receiver.ShizukuReceiverStarter.start(applicationContext, forceStart = false)
+                    }
                 }
             }
         }

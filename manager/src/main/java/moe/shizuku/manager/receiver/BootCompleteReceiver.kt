@@ -17,6 +17,7 @@ import moe.shizuku.manager.service.WatchdogAlarmReceiver
 import moe.shizuku.manager.service.WatchdogService
 import moe.shizuku.manager.service.WatchdogWorker
 import moe.shizuku.manager.utils.AccessibilityHelper
+import moe.shizuku.manager.utils.ReconnectTrigger
 import moe.shizuku.manager.utils.ShizukuStateMachine
 import moe.shizuku.manager.utils.StartupCoordinator
 import rikka.shizuku.Shizuku
@@ -38,6 +39,10 @@ class BootCompleteReceiver : BroadcastReceiver() {
         if (!handled) return
 
         Log.i(AppConstants.TAG, "BootCompleteReceiver triggered by: $action")
+        StartupCoordinator.recordEvent(
+            "BOOT_RECEIVER",
+            "action=$action keepBoot=${ShizukuSettings.isKeepStartOnBoot()} watchdog=${ShizukuSettings.getWatchdog()} lastRunning=${ShizukuSettings.isLastSettledStateRunning()} mode=${ShizukuSettings.getLastLaunchMode()}"
+        )
 
         if (action == Intent.ACTION_LOCKED_BOOT_COMPLETED) {
             Log.d(AppConstants.TAG, "LOCKED_BOOT_COMPLETED — deferring start to BOOT_COMPLETED")
@@ -60,6 +65,8 @@ class BootCompleteReceiver : BroadcastReceiver() {
                 }.onFailure { Log.w(AppConstants.TAG, "Watchdog start on USER_PRESENT skipped", it) }
             }
 
+            ReconnectTrigger.onUserUnlocked(context)
+
             val shouldAutoStart = (ShizukuSettings.isKeepStartOnBoot() || ShizukuSettings.getWatchdog()) &&
                 ShizukuSettings.isLastSettledStateRunning() &&
                 !StartupCoordinator.isAutoRetryStopped()
@@ -75,7 +82,10 @@ class BootCompleteReceiver : BroadcastReceiver() {
             return
         }
 
-        if (action == Intent.ACTION_BOOT_COMPLETED && ShizukuSettings.isKeepStartOnBoot()) {
+        val isRealBoot = action == Intent.ACTION_BOOT_COMPLETED ||
+            action == "android.intent.action.QUICKBOOT_POWERON" ||
+            action == "com.htc.intent.action.QUICKBOOT_POWERON"
+        if (isRealBoot && ShizukuSettings.isKeepStartOnBoot()) {
             // A real boot honours the user's standing "start on boot" choice.
             ShizukuSettings.setLastSettledStateRunning(true)
             StartupCoordinator.resumeAutoRetry()
@@ -92,9 +102,13 @@ class BootCompleteReceiver : BroadcastReceiver() {
             (ShizukuSettings.getWatchdog() && ShizukuSettings.isLastSettledStateRunning())
 
         if (shouldStartOnBoot && !StartupCoordinator.isAutoRetryStopped()) {
-            startBounded(context, forceStart = true)
+            startBounded(context, forceStart = false)
         } else {
             Log.d(AppConstants.TAG, "Start on boot disabled or manually stopped; skipping boot start")
+            StartupCoordinator.recordEvent(
+                "BOOT_SKIP",
+                "shouldStartOnBoot=$shouldStartOnBoot stoppedByUser=${StartupCoordinator.isAutoRetryStopped()}"
+            )
         }
 
         try {

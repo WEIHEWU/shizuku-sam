@@ -21,7 +21,11 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import moe.shizuku.manager.R
 import moe.shizuku.manager.ShizukuSettings
+import moe.shizuku.manager.receiver.ShizukuReceiverStarter
 import moe.shizuku.manager.utils.AccessibilityHelper
+import moe.shizuku.manager.utils.ShizukuStateMachine
+import moe.shizuku.manager.utils.StartupCoordinator
+import rikka.shizuku.Shizuku
 import java.util.concurrent.TimeUnit
 
 /**
@@ -46,7 +50,7 @@ class WatchdogWorker(
             .setOngoing(true)
             .build()
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            ForegroundInfo(HEAL_NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE)
+            ForegroundInfo(HEAL_NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
             ForegroundInfo(HEAL_NOTIFICATION_ID, notification)
         }
@@ -60,6 +64,7 @@ class WatchdogWorker(
 
         if (!WatchdogService.isRunning()) {
             Log.w(TAG, "WatchdogService was DEAD! Restarting...")
+            runCatching { setForeground(getForegroundInfo()) }
             WatchdogService.start(applicationContext)
         } else {
             Log.d(TAG, "WatchdogService is healthy.")
@@ -67,6 +72,17 @@ class WatchdogWorker(
 
         WatchdogService.syncWithCurrentState(applicationContext)
         AccessibilityHelper.ensureAccessibilityAlive(applicationContext)
+
+        val shouldAutoStart = (ShizukuSettings.isKeepStartOnBoot() || ShizukuSettings.getWatchdog()) &&
+            ShizukuSettings.isLastSettledStateRunning() &&
+            !StartupCoordinator.isAutoRetryStopped() &&
+            !ShizukuStateMachine.isRunning() &&
+            !runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+
+        if (shouldAutoStart) {
+            StartupCoordinator.recordEvent("WATCHDOG_WORKER", "Shizuku dead -> ShizukuReceiverStarter.start")
+            runCatching { ShizukuReceiverStarter.start(applicationContext, forceStart = false) }
+        }
 
         return Result.success()
     }

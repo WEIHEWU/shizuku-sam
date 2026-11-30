@@ -53,6 +53,12 @@ object ShizukuStateMachine {
                     ShizukuSettings.setServerStartedBuild(BuildConfig.VERSION_CODE)
                 }
             }
+            if (newState == State.RUNNING) {
+                runCatching {
+                    ShizukuSettings.setLastSettledStateRunning(true)
+                    StartupCoordinator.resumeAutoRetry()
+                }
+            }
             if (newState == State.RUNNING || newState == State.STOPPED || newState == State.CRASHED) {
                 runCatching {
                     ShizukuSettings.setLastSettledState(newState.name)

@@ -10,6 +10,7 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.database.ContentObserver
 import android.os.Build
+import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import androidx.annotation.RequiresApi
@@ -55,7 +56,9 @@ class AdbStartWorker(
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
+        workerRunning = true
         try {
+            StartupCoordinator.recordEvent("WORKER_START", "attempt=$runAttemptCount")
             if (Shizuku.pingBinder()) {
                 StartupCoordinator.onStartSucceeded("ADB")
                 return Result.success()
@@ -69,9 +72,13 @@ class AdbStartWorker(
             val cr = applicationContext.contentResolver
 
             // Give the system time to stabilize after reboot before toggling wireless debugging.
-            // Samsung One UI takes longer to settle — give it 3000ms vs 1500ms on other OEMs.
-            if (runAttemptCount == 0 && !EnvironmentUtils.isAdbEnabled(applicationContext)) {
+            // Check adb_wifi_enabled (not isAdbEnabled, which is always true on Android 17 / USB debugging).
+            val wifiAdbCurrentlyOn = runCatching {
+                Settings.Global.getInt(cr, "adb_wifi_enabled", 0) == 1
+            }.getOrDefault(false)
+            if (runAttemptCount == 0 && !wifiAdbCurrentlyOn) {
                 val baseDelay = if (EnvironmentUtils.isSamsung()) 3000L else 1500L
+                StartupCoordinator.recordLog("ADB_WORKER", "Initial boot/reconnect delay ${baseDelay}ms (adb_wifi_enabled=0)")
                 delay(baseDelay)
             }
 
@@ -350,6 +357,8 @@ class AdbStartWorker(
                 )
                 Result.retry()
             }
+        } finally {
+            workerRunning = false
         }
     }
 
@@ -358,13 +367,18 @@ class AdbStartWorker(
         private const val CHANNEL_ID = "AdbStartWorker"
         private const val NOTIFICATION_ID = 1448
         private const val MDNS_DISCOVERY_TIMEOUT_MS = 15_000L
-        private val enqueueScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        @Volatile
+        private var workerRunning: Boolean = false
 
         fun enqueue(context: Context, forceReplace: Boolean = false) {
             val appContext = context.applicationContext
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 val um = appContext.getSystemService(android.os.UserManager::class.java)
-                if (um != null && !um.isUserUnlocked) return
+                if (um != null && !um.isUserUnlocked) {
+                    StartupCoordinator.recordEvent("WORKER_ENQUEUE_SKIP", "reason=user_locked")
+                    return
+                }
             }
 
             if (!forceReplace && StartupCoordinator.isAutoRetryStopped()) {
@@ -372,33 +386,41 @@ class AdbStartWorker(
                 return
             }
 
-            enqueueScope.launch {
-                runCatching {
-                    val waitsForWifi = EnvironmentUtils.isWifiRequired(appContext) && !ShizukuSettings.isForceStartWadbEnabled()
-                    val cb = Constraints.Builder()
-                    if (waitsForWifi) {
-                        cb.setRequiredNetworkType(NetworkType.CONNECTED)
-                    }
-                    val request = OneTimeWorkRequestBuilder<AdbStartWorker>()
-                        .setConstraints(cb.build())
-                        .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
-                        .build()
+            runCatching {
+                val waitsForWifi = EnvironmentUtils.getLiveAdbTcpPort() <= 0 && !ShizukuSettings.isForceStartWadbEnabled()
+                val cb = Constraints.Builder()
+                if (waitsForWifi) {
+                    cb.setRequiredNetworkType(NetworkType.CONNECTED)
+                }
+                val request = OneTimeWorkRequestBuilder<AdbStartWorker>()
+                    .setConstraints(cb.build())
+                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
+                    .build()
 
-                    val wm = WorkManager.getInstance(appContext)
-                    val runningNow = runCatching {
-                        wm.getWorkInfosForUniqueWork(WORK_NAME).get(2, TimeUnit.SECONDS)
+                val wm = WorkManager.getInstance(appContext)
+                val runningNow = workerRunning || if (Looper.myLooper() != Looper.getMainLooper()) {
+                    runCatching {
+                        wm.getWorkInfosForUniqueWork(WORK_NAME).get(500, TimeUnit.MILLISECONDS)
                             ?.any { it.state == WorkInfo.State.RUNNING } == true
                     }.getOrDefault(false)
-
-                    val policy = if (AdbStarter.keyOfferInFlight || (!forceReplace && runningNow)) {
-                        ExistingWorkPolicy.KEEP
-                    } else {
-                        ExistingWorkPolicy.REPLACE
-                    }
-                    wm.enqueueUniqueWork(WORK_NAME, policy, request)
-                }.onFailure { err ->
-                    Log.w(AppConstants.TAG, "AdbStartWorker.enqueue failed", err)
+                } else {
+                    false
                 }
+
+                // Never interrupt an already-RUNNING worker (e.g. active 15s mDNS discovery / TLS handshake).
+                val policy = if (AdbStarter.keyOfferInFlight || runningNow) {
+                    ExistingWorkPolicy.KEEP
+                } else {
+                    ExistingWorkPolicy.REPLACE
+                }
+                wm.enqueueUniqueWork(WORK_NAME, policy, request)
+                StartupCoordinator.recordEvent(
+                    "WORKER_ENQUEUE",
+                    "policy=$policy waitsForWifi=$waitsForWifi forceReplace=$forceReplace runningNow=$runningNow"
+                )
+            }.onFailure { err ->
+                Log.w(AppConstants.TAG, "AdbStartWorker.enqueue failed", err)
+                StartupCoordinator.recordEvent("WORKER_ENQUEUE_ERR", err.message ?: err.javaClass.simpleName)
             }
         }
     }

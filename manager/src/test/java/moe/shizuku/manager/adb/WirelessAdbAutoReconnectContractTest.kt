@@ -19,6 +19,8 @@ class WirelessAdbAutoReconnectContractTest {
     private val watchdogSource by lazy { managerFile("src/main/java/moe/shizuku/manager/service/WatchdogService.kt").readText() }
     private val settingsGlassSource by lazy { managerFile("src/main/java/moe/shizuku/manager/settings/SettingsGlassScreen.kt").readText() }
     private val settingsFragmentSource by lazy { managerFile("src/main/java/moe/shizuku/manager/settings/SettingsFragment.kt").readText() }
+    private val settingsJavaSource by lazy { managerFile("src/main/java/moe/shizuku/manager/ShizukuSettings.java").readText() }
+    private val watchdogWorkerSource by lazy { managerFile("src/main/java/moe/shizuku/manager/service/WatchdogWorker.kt").readText() }
     private val manifestSource by lazy { managerFile("src/main/AndroidManifest.xml").readText() }
 
     @Test
@@ -132,6 +134,51 @@ class WirelessAdbAutoReconnectContractTest {
         assertTrue(
             "SettingsFragment must check currentMode before touching Root mode/script",
             fragBlock.contains("val currentMode = ShizukuSettings.getLastLaunchMode()")
+        )
+    }
+
+    @Test
+    fun coldBootStatePersistenceAndUnlockWakeClosedLoop() {
+        val keepBootMethod = settingsJavaSource.substringAfter("isKeepStartOnBoot()").substringBefore("setLastLaunchMode")
+        assertTrue(
+            "isKeepStartOnBoot must default to true matching BootCompleteReceiver enabled=true",
+            keepBootMethod.contains("getBoolean(KEEP_START_ON_BOOT, true)")
+        )
+
+        val settledStateMethod = settingsJavaSource.substringAfter("setLastSettledState(@NonNull String stateName)").substringBefore("getServerStartedBuild")
+        assertFalse(
+            "setLastSettledState(\"STOPPED\") must never overwrite LAST_SETTLED_STATE_RUNNING to false",
+            settledStateMethod.contains("putBoolean(LAST_SETTLED_STATE_RUNNING, false)")
+        )
+
+        assertTrue(
+            "ShizukuApplication must dynamically register ACTION_USER_UNLOCKED",
+            appSource.contains("Intent.ACTION_USER_UNLOCKED")
+        )
+        assertTrue(
+            "ShizukuApplication must dynamically register ACTION_USER_PRESENT",
+            appSource.contains("Intent.ACTION_USER_PRESENT")
+        )
+        assertTrue(
+            "ShizukuApplication must call ReconnectTrigger.onUserUnlocked",
+            appSource.contains("ReconnectTrigger.onUserUnlocked(this)")
+        )
+
+        assertTrue(
+            "AdbStartWorker initial boot delay must check adb_wifi_enabled rather than Android-17-always-true isAdbEnabled()",
+            workerSource.contains("Settings.Global.getInt(cr, \"adb_wifi_enabled\", 0) == 1")
+        )
+        assertTrue(
+            "AdbStartWorker.enqueue must preserve RUNNING worker with ExistingWorkPolicy.KEEP",
+            workerSource.contains("val policy = if (AdbStarter.keyOfferInFlight || runningNow)")
+        )
+        assertTrue(
+            "WatchdogWorker must use FOREGROUND_SERVICE_TYPE_SPECIAL_USE",
+            watchdogWorkerSource.contains("FOREGROUND_SERVICE_TYPE_SPECIAL_USE")
+        )
+        assertTrue(
+            "HomeActivity must include ADB auto-start fallback",
+            homeActivitySource.contains("HOME_AUTO_START")
         )
     }
 
