@@ -8,20 +8,17 @@ import androidx.appcompat.app.AppCompatDelegate
 import com.topjohnwu.superuser.Shell
 import moe.shizuku.manager.ktx.logd
 import moe.shizuku.manager.ktx.isUserUnlockedCompat
-import moe.shizuku.manager.manage.Activities
+import moe.shizuku.manager.maxhz.MaxHzService
 import moe.shizuku.manager.receiver.UserUnlockedStarter
 import moe.shizuku.manager.receiver.WatchdogAlarmReceiver
-import moe.shizuku.manager.service.HidingWatchService
 import moe.shizuku.manager.service.WatchdogService
 import moe.shizuku.manager.utils.AppLocale
 import moe.shizuku.manager.utils.BootTimeline
 import moe.shizuku.manager.utils.Diag
 import moe.shizuku.manager.utils.ShizukuStateMachine
-import moe.shizuku.manager.worker.UpdateCheckWorker
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 import rikka.core.util.BuildUtils.atLeast30
 import rikka.shizuku.Shizuku
-import kotlin.concurrent.thread
 
 class ShizukuApplication : Application() {
 
@@ -90,25 +87,9 @@ class ShizukuApplication : Application() {
         // backstop exists to close. Safe to call when the watchdog is off - it checks.
         WatchdogAlarmReceiver.schedule(context)
 
-        // The background update check looks for a release and offers it in a notification.
-        // WorkManager needs the unlock, so a process that woke earlier leaves it to the next
-        // ordinary start; the periodic request itself survives if it was scheduled already.
-        if (context.isUserUnlockedCompat()) UpdateCheckWorker.schedule(context)
-
-        // Hiding and force dark are both rules about the app in front, and the same watch holds
-        // both. A process that died while either was armed starts it again rather than leaving the
-        // device with nothing holding what it set: a setting left hidden, or the force-dark
-        // switches left on for a phone that is not showing the app they were meant for. Off the
-        // main thread, because it asks the shell, and the platform may refuse a foreground service
-        // started from the background - which is what the start it does is for. A process woken
-        // before the first unlock cannot start it yet; UserUnlockedStarter does it at the unlock.
-        HidingWatchService.startIfArmed(context, "process start")
-
-        // An activity launched through the assistant is swapped out and swapped back within a
-        // couple of seconds, and the only way that goes wrong for good is the process dying in
-        // between. The backup is on disk for exactly that, and this is the only thing that reads
-        // it: leaving somebody without an assistant is far worse than not launching the activity.
-        thread(name = "activities-assistant-restore") { Activities.restorePending() }
+        if (context.isUserUnlockedCompat()) {
+            runCatching { MaxHzService.sync(context) }
+        }
     }
 
     /**

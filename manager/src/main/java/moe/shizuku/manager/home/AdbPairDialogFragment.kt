@@ -6,11 +6,13 @@ import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.DialogInterface
 import android.content.Intent
+import android.os.Build
 import android.os.Build.VERSION_CODES
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
 import android.view.LayoutInflater
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AlertDialog
@@ -125,6 +127,21 @@ class AdbPairDialogFragment : DialogFragment() {
     fun show(fragmentManager: FragmentManager) {
         if (fragmentManager.isStateSaved) return
         show(fragmentManager, javaClass.simpleName)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        dialog?.window?.let { win ->
+            win.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            win.setDimAmount(moe.shizuku.manager.maxhz.GLASS_DIALOG_SCRIM_ALPHA)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                win.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                val blurPx = (28f * resources.displayMetrics.density).toInt()
+                win.attributes = win.attributes.apply {
+                    blurBehindRadius = blurPx
+                }
+            }
+        }
     }
 
     override fun onDismiss(dialog: DialogInterface) {

@@ -3,19 +3,17 @@
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!--
-    The hiding lists ask the package manager which apps could be holding a VPN tunnel. Since
-    Android 11 an app sees only the packages it asks about, so the question has to be declared
-    here or the answer is always nothing.
-    -->
-    <queries>
-        <intent>
-            <action android:name="android.net.VpnService" />
-        </intent>
-    </queries>
-
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission
+        android:name="android.permission.WRITE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
     <!--
     The watchdog's backstop alarm. Declared rather than assumed: an app targeting Android 14 or
     later is not granted exact alarms by default, and this one asks only for the runtime-revocable
@@ -42,23 +40,6 @@
     <!-- Permanent grants are confirmed with the device's own biometric or credential prompt. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.USE_FINGERPRINT" />
-    <!--
-    The two grants the hiding watch needs, both declared so they can be given at all.
-    A permission an app has not declared cannot be granted to it, which is why the same
-    commands run by hand appeared to do nothing before these lines existed.
-
-    PACKAGE_USAGE_STATS backs "which app is in front" and DUMP backs "did the user close
-    it". Both are AppOps-and-pm-grant territory rather than runtime permissions, so
-    neither can be asked for with a dialog: they are given once by Shizuku, and they
-    survive until the app is reinstalled. That is what lets the watch keep working while
-    Shizuku is down - and while the very setting it is hiding is the one carrying Shizuku.
-    -->
-    <uses-permission
-        android:name="android.permission.PACKAGE_USAGE_STATS"
-        tools:ignore="ProtectedPermissions" />
-    <uses-permission
-        android:name="android.permission.DUMP"
-        tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
@@ -69,21 +50,12 @@
     <!-- Whether the Wi-Fi client is on, which the forced start asks before and after its
          hotspot. Normal permission, granted at install. -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <!-- Normal permission, and the one that decides whether the platform's session installer can
-         skip its confirmation: with it, an update of this app (or of an app this one installed)
-         committed with USER_ACTION_NOT_REQUIRED installs without a dialog. Everything the platform
-         still wants confirmed comes back as PENDING_USER_ACTION and is shown. -->
-    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <uses-permission
         android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
 
-    <uses-feature
-        android:name="android.software.leanback"
-        android:required="false" />
     <uses-feature
         android:name="android.hardware.touchscreen"
         android:required="false" />
@@ -106,12 +78,6 @@
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
-        </intent>
-        <!-- The leanback launcher is a launcher entry too, and without declaring it here
-             package visibility hides it, which would report every TV app as having none. -->
-        <intent>
-            <action android:name="android.intent.action.MAIN" />
-            <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
         </intent>
     </queries>
 
@@ -142,24 +108,12 @@
         <intent>
             <action android:name="android.accessibilityservice.AccessibilityService" />
         </intent>
-
-        <!--
-            The module index is opened in the browser, and picking one means asking which
-            activities answer CATEGORY_APP_BROWSER. From Android 11 a package this app cannot
-            see is invisible to that question, so without this the answer is always "no browser"
-            and the list would open in the in-app fallback on every device.
-        -->
-        <intent>
-            <action android:name="android.intent.action.MAIN" />
-            <category android:name="android.intent.category.APP_BROWSER" />
-        </intent>
     </queries>
 
     <application
         android:name=".ShizukuApplication"
         android:allowBackup="true"
         android:autoRevokePermissions="allowed"
-        android:banner="@drawable/ic_launcher"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:directBootAware="true"
         android:enableOnBackInvokedCallback="true"
@@ -176,18 +130,12 @@
 
         <activity
             android:name=".MainActivity"
-            android:banner="@mipmap/banner"
             android:exported="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 
                 <category android:name="android.intent.category.LAUNCHER" />
-
-                <!-- 2023.08.03: Google play enforces that apps with LEANBACK_LAUNCHER Activity must
-                be uploaded with App Bundle format, -->
-                <!-- and possibly additional review steps. To avoid problems, remove it temporarily. -->
-                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
         <activity
@@ -196,23 +144,6 @@
         <activity
             android:name=".starter.StarterActivity"
             android:label="@string/starter" />
-        <!-- Started by the shell to hide the settings and reopen an app on a hiding list. DUMP is
-             held by the shell and not by ordinary apps, so nothing else can start it. -->
-        <activity
-            android:name=".manage.HidingLaunchActivity"
-            android:excludeFromRecents="true"
-            android:exported="true"
-            android:noHistory="true"
-            android:permission="android.permission.DUMP"
-            android:taskAffinity=""
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-        <activity
-            android:name=".settings.BugReportDialogActivity"
-            android:theme="@style/Theme.App.DialogHost"
-            android:taskAffinity=""
-            android:excludeFromRecents="true"
-            android:launchMode="singleTask"
-            android:exported="false" />
         <activity
             android:name=".authorization.RequestPermissionActivity"
             android:directBootAware="true"
@@ -258,39 +189,75 @@
             android:foregroundServiceType="shortService" />
 
         <service
-            android:name=".adb.AdbPairingAccessibilityService"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/accessibility_service_config" />
-        </service>
-
-        <!-- The accessibility manager's keep-alive. Accessibility services are switched off by
-             battery savers and by the system, and a service the user locked is put back when
-             that happens. It watches a settings key once a minute, so it has to outlive the
-             screen that armed it. -->
-        <service
-            android:name=".accessibility.AccessibilityKeepAliveService"
+            android:name=".maxhz.MaxHzService"
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="The user can lock accessibility services so they stay enabled. Android and battery savers can switch those services off; this service quietly restores the locked ones when that happens." />
+                android:value="Maintains user-configured refresh rate, battery protection, and standby guard rules in the background." />
         </service>
 
-        <receiver
-            android:name=".accessibility.AccessibilityBootReceiver"
+        <service
+            android:name=".maxhz.MaxHzAccessibilityService"
+            android:label="@string/accessibility_service_unified_label"
+            android:description="@string/accessibility_service_unified_description"
             android:enabled="true"
-            android:exported="true">
+            android:exported="true"
+            android:directBootAware="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.accessibilityservice.AccessibilityService" />
             </intent-filter>
-        </receiver>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/maxhz_accessibility_service" />
+        </service>
+
+        <service
+            android:name=".maxhz.MaxHzFpsMonitorService"
+            android:enabled="true"
+            android:exported="false" />
+
+        <service
+            android:name=".maxhz.AotCompileService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <service
+            android:name=".maxhz.OutdoorModeTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_maxhz_sun_24"
+            android:label="户外模式"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+            <meta-data
+                android:name="android.service.quicksettings.TILE_CATEGORY"
+                android:value="android.service.quicksettings.CATEGORY_DISPLAY" />
+        </service>
+
+        <service
+            android:name=".maxhz.GameModeTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_maxhz_speed_24"
+            android:label="游戏模式"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+            <meta-data
+                android:name="android.service.quicksettings.TILE_CATEGORY"
+                android:value="android.service.quicksettings.CATEGORY_DISPLAY" />
+        </service>
 
         <service
             android:name=".service.WatchdogService"
@@ -349,436 +316,6 @@
                     The foreground service only registers a dynamic broadcast receiver to detect the
                     device unlock. It uses minimal battery and device resources." />
         </service>
-
-        <!-- The watch that hides settings while a listed app is in front. It has to keep
-             running while the user is in another app, which is the whole of its job, and a
-             process the platform may kill between two polls would leave the device hidden with
-             nothing left to notice the app is gone. Its notification is also the way back. -->
-        <service
-            android:name=".service.HidingWatchService"
-            android:enabled="true"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Watches which app is in the foreground so that the settings a listed app objects to are hidden while it is open, and restored when it leaves. The user turns this on by adding an app to a hiding list, and the ongoing notification it posts is where the settings can be restored." />
-        </service>
-
-        <!-- One tile per whole-feature switch. They call the same code the screens do, so a
-             switch here cannot mean something else than the switch inside the app; the ones
-             that need the server say Unavailable when it is not there rather than guessing.
-
-             Each declares an icon here as well as setting one at runtime, because the two are
-             read in different places: the shade uses the icon the service sets when it starts
-             listening, and the tile picker never starts a service at all - it draws
-             ServiceInfo.icon, which without this is the application icon, and an adaptive icon
-             tinted by the system comes out as a solid rounded square. -->
-        <service
-            android:name=".service.ServiceTileService"
-            android:enabled="true"
-            android:exported="true"
-            android:label="@string/lab_switch_service"
-            android:icon="@drawable/ic_tile_service"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
-
-        <service
-            android:name=".service.FirewallTileService"
-            android:enabled="true"
-            android:exported="true"
-            android:label="@string/firewall_tile_label"
-            android:icon="@drawable/ic_tile_firewall"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
-
-        <service
-            android:name=".service.AutoStartTileService"
-            android:enabled="true"
-            android:exported="true"
-            android:label="@string/tab_autostart"
-            android:icon="@drawable/ic_tile_autostart"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
-
-        <service
-            android:name=".service.DeveloperOptionsTileService"
-            android:enabled="true"
-            android:exported="true"
-            android:label="@string/lab_switch_developer_options"
-            android:icon="@drawable/ic_tile_developer_options"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
-
-        <service
-            android:name=".service.UsbDebuggingTileService"
-            android:enabled="true"
-            android:exported="true"
-            android:label="@string/lab_switch_usb_debugging"
-            android:icon="@drawable/ic_tile_usb_debugging"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
-
-        <service
-            android:name=".service.WirelessDebuggingTileService"
-            android:enabled="true"
-            android:exported="true"
-            android:label="@string/lab_switch_wireless_debugging"
-            android:icon="@drawable/ic_tile_wireless_debugging"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
-
-        <service
-            android:name=".service.HidingTileService"
-            android:enabled="true"
-            android:exported="true"
-            android:label="@string/lab_switch_hiding"
-            android:icon="@drawable/ic_tile_hiding"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
-
-        <service
-            android:name=".service.HideDeveloperOptionsTileService"
-            android:enabled="true"
-            android:exported="true"
-            android:label="@string/lab_switch_hide_developer_options"
-            android:icon="@drawable/ic_tile_hide_developer_options"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
-
-        <service
-            android:name=".service.HideUsbTileService"
-            android:enabled="true"
-            android:exported="true"
-            android:label="@string/lab_switch_hide_usb_debugging"
-            android:icon="@drawable/ic_tile_hide_usb_debugging"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
-
-        <service
-            android:name=".service.HideWirelessTileService"
-            android:enabled="true"
-            android:exported="true"
-            android:label="@string/lab_switch_hide_wireless_debugging"
-            android:icon="@drawable/ic_tile_hide_wireless_debugging"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
-
-        <service
-            android:name=".service.HideAccessibilityTileService"
-            android:enabled="true"
-            android:exported="true"
-            android:label="@string/hiding_signal_accessibility"
-            android:icon="@drawable/ic_tile_hide_accessibility"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
-
-        <service
-            android:name=".service.HidePrivateDnsTileService"
-            android:enabled="true"
-            android:exported="true"
-            android:label="@string/hiding_signal_private_dns"
-            android:icon="@drawable/ic_tile_hide_private_dns"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
-
-        <service
-            android:name=".service.HideVpnTileService"
-            android:enabled="true"
-            android:exported="true"
-            android:label="@string/hiding_signal_vpn"
-            android:icon="@drawable/ic_tile_hide_vpn"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
-
-        <service
-            android:name=".service.ForceDarkTileService"
-            android:enabled="true"
-            android:exported="true"
-            android:label="@string/tab_force_dark"
-            android:icon="@drawable/ic_tile_force_dark"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
-
-        <service
-            android:name=".service.WatchdogTileService"
-            android:enabled="true"
-            android:exported="true"
-            android:label="@string/lab_switch_watchdog"
-            android:icon="@drawable/ic_tile_watchdog"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
-
-        <!-- The same switches on the home screen, one card each. A tile announces its change and
-             only the widget for that switch redraws; nothing here polls. -->
-        <receiver
-            android:name=".widget.ServiceWidgetProvider"
-            android:enabled="true"
-            android:exported="false"
-            android:label="@string/lab_switch_service">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="moe.shizuku.manager.action.LAB_SWITCH_CHANGED" />
-            </intent-filter>
-
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/lab_widget_info" />
-        </receiver>
-
-        <receiver
-            android:name=".widget.FirewallWidgetProvider"
-            android:enabled="true"
-            android:exported="false"
-            android:label="@string/firewall_tile_label">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="moe.shizuku.manager.action.LAB_SWITCH_CHANGED" />
-            </intent-filter>
-
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/lab_widget_info" />
-        </receiver>
-
-        <receiver
-            android:name=".widget.AutoStartWidgetProvider"
-            android:enabled="true"
-            android:exported="false"
-            android:label="@string/tab_autostart">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="moe.shizuku.manager.action.LAB_SWITCH_CHANGED" />
-            </intent-filter>
-
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/lab_widget_info" />
-        </receiver>
-
-        <receiver
-            android:name=".widget.DeveloperOptionsWidgetProvider"
-            android:enabled="true"
-            android:exported="false"
-            android:label="@string/lab_switch_developer_options">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="moe.shizuku.manager.action.LAB_SWITCH_CHANGED" />
-            </intent-filter>
-
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/lab_widget_info" />
-        </receiver>
-
-        <receiver
-            android:name=".widget.UsbDebuggingWidgetProvider"
-            android:enabled="true"
-            android:exported="false"
-            android:label="@string/lab_switch_usb_debugging">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="moe.shizuku.manager.action.LAB_SWITCH_CHANGED" />
-            </intent-filter>
-
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/lab_widget_info" />
-        </receiver>
-
-        <receiver
-            android:name=".widget.WirelessDebuggingWidgetProvider"
-            android:enabled="true"
-            android:exported="false"
-            android:label="@string/lab_switch_wireless_debugging">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="moe.shizuku.manager.action.LAB_SWITCH_CHANGED" />
-            </intent-filter>
-
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/lab_widget_info" />
-        </receiver>
-
-        <receiver
-            android:name=".widget.HidingWidgetProvider"
-            android:enabled="true"
-            android:exported="false"
-            android:label="@string/lab_switch_hiding">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="moe.shizuku.manager.action.LAB_SWITCH_CHANGED" />
-            </intent-filter>
-
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/lab_widget_info" />
-        </receiver>
-
-        <receiver
-            android:name=".widget.HideDeveloperOptionsWidgetProvider"
-            android:enabled="true"
-            android:exported="false"
-            android:label="@string/hiding_signal_developer_options">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="moe.shizuku.manager.action.LAB_SWITCH_CHANGED" />
-            </intent-filter>
-
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/lab_widget_info" />
-        </receiver>
-
-        <receiver
-            android:name=".widget.HideUsbWidgetProvider"
-            android:enabled="true"
-            android:exported="false"
-            android:label="@string/hiding_signal_usb_debugging">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="moe.shizuku.manager.action.LAB_SWITCH_CHANGED" />
-            </intent-filter>
-
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/lab_widget_info" />
-        </receiver>
-
-        <receiver
-            android:name=".widget.HideWirelessWidgetProvider"
-            android:enabled="true"
-            android:exported="false"
-            android:label="@string/hiding_signal_wireless_debugging">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="moe.shizuku.manager.action.LAB_SWITCH_CHANGED" />
-            </intent-filter>
-
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/lab_widget_info" />
-        </receiver>
-
-        <receiver
-            android:name=".widget.HideAccessibilityWidgetProvider"
-            android:enabled="true"
-            android:exported="false"
-            android:label="@string/hiding_signal_accessibility">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="moe.shizuku.manager.action.LAB_SWITCH_CHANGED" />
-            </intent-filter>
-
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/lab_widget_info" />
-        </receiver>
-
-        <receiver
-            android:name=".widget.HidePrivateDnsWidgetProvider"
-            android:enabled="true"
-            android:exported="false"
-            android:label="@string/hiding_signal_private_dns">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="moe.shizuku.manager.action.LAB_SWITCH_CHANGED" />
-            </intent-filter>
-
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/lab_widget_info" />
-        </receiver>
-
-        <receiver
-            android:name=".widget.HideVpnWidgetProvider"
-            android:enabled="true"
-            android:exported="false"
-            android:label="@string/hiding_signal_vpn">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="moe.shizuku.manager.action.LAB_SWITCH_CHANGED" />
-            </intent-filter>
-
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/lab_widget_info" />
-        </receiver>
-
-        <receiver
-            android:name=".widget.ForceDarkWidgetProvider"
-            android:enabled="true"
-            android:exported="false"
-            android:label="@string/tab_force_dark">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="moe.shizuku.manager.action.LAB_SWITCH_CHANGED" />
-            </intent-filter>
-
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/lab_widget_info" />
-        </receiver>
-
-        <receiver
-            android:name=".widget.WatchdogWidgetProvider"
-            android:enabled="true"
-            android:exported="false"
-            android:label="@string/lab_switch_watchdog">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="moe.shizuku.manager.action.LAB_SWITCH_CHANGED" />
-            </intent-filter>
-
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/lab_widget_info" />
-        </receiver>
 
         <receiver
             android:name=".receiver.BinderRequestReceiver"
@@ -859,7 +396,6 @@
         <receiver android:name=".receiver.NotifAttemptReceiver" />
         <receiver android:name=".receiver.NotifCancelReceiver" />
         <receiver android:name=".receiver.NotifRestoreReceiver" />
-        <receiver android:name=".receiver.HidingRestoreReceiver" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -870,17 +406,6 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
-
-        <!--
-             Reads a file the app itself cannot read, by handing the app that asked for it the
-             descriptor the shell opened. Not exported: a grant is given per intent, to one
-             receiver, for one uri, and nothing else can reach it.
-        -->
-        <provider
-            android:name=".files.PrivilegedFileProvider"
-            android:authorities="${applicationId}.files"
-            android:exported="false"
-            android:grantUriPermissions="true" />
 
         <provider
             android:name=".ShizukuManagerProvider"

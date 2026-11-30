@@ -8,10 +8,7 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MotionScheme
-import androidx.compose.material3.RippleConfiguration
-import androidx.compose.material.ripple.RippleAlpha
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
@@ -23,67 +20,26 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.unit.Density
 import androidx.core.view.WindowInsetsControllerCompat
 import com.materialkolor.Contrast
 import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamiccolor.ColorSpec
 import com.materialkolor.rememberDynamicColorScheme
 import moe.shizuku.manager.ShizukuSettings
-import moe.shizuku.manager.utils.EnvironmentUtils
 
-/** Shizuku brand indigo, matching the XML theme's primaryColor. */
-private val BrandColor = Color(0xFF3F51B5)
+/** Shizuku Sam emerald green brand color, matching shizuku-sam. */
+private val BrandColor = Color(0xFF059669)
 
-/** The indigo seed used until the user chooses another accent. */
-const val DEFAULT_ACCENT_COLOR = "#3F51B5"
+/** The emerald seed used until the user chooses another accent. */
+const val DEFAULT_ACCENT_COLOR = "#059669"
 
-/**
- * True while the pure black (AMOLED) scheme is in use. Cards and the page are the
- * same colour in that scheme, so surfaces need something else to stay visible see
- * [moe.shizuku.manager.ui.component.SegmentedColumn].
- */
+/** True while dark theme is active. */
+val LocalIsDarkTheme = staticCompositionLocalOf { false }
+
+/** True while the pure black (AMOLED) scheme is in use. */
 val LocalAmoledTheme = staticCompositionLocalOf { false }
-
-/**
- * True on a television. A TV is driven by a remote's D-pad rather than a finger, so the few
- * places that lay themselves out for a thumb - the floating tab bar above all - read this and
- * do something a remote can reach instead. Everything else is the phone layout as it is.
- */
-val LocalTelevision = staticCompositionLocalOf { false }
-
-/**
- * True on a watch. The app is a phone layout, and a watch is roughly 226dp square, so this is
- * also what tells the theme to scale the whole Compose tree down instead of letting the fixed
- * bars and five tabs take more width than the display has. Screens can read it for the few
- * places that need a smaller title or action row.
- */
-val LocalWatch = staticCompositionLocalOf { false }
-
-/** The logical width a phone layout is written for. A watch is below it, so it is scaled. */
-private const val WatchTargetWidthDp = 350f
-
-/** Do not shrink so far that text stops being readable on the smallest watch. */
-private const val WatchMinScale = 0.65f
-
-/**
- * The state layers on a TV. With a remote, focus is the only cursor there is, and the stock
- * focused layer - a tenth of the content colour - is close to invisible from a sofa: on a
- * black page the focused button was a shade of grey away from the rest. Pressed and dragged
- * stay as they are; only focus is raised to something that can be seen across a room.
- */
-private val TelevisionRipple = RippleConfiguration(
-    rippleAlpha = RippleAlpha(
-        draggedAlpha = 0.16f,
-        focusedAlpha = 0.32f,
-        hoveredAlpha = 0.08f,
-        pressedAlpha = 0.10f
-    )
-)
 
 /** Bumped when a theme preference changes so the theme re-reads the prefs. */
 object ThemeState {
@@ -101,23 +57,6 @@ fun ShizukuTheme(content: @Composable () -> Unit) {
     ThemeState.version
 
     val context = LocalContext.current
-    val configuration = LocalConfiguration.current
-    val inheritedDensity = LocalDensity.current
-    val alreadyWatch = LocalWatch.current
-    val watch = remember { EnvironmentUtils.isWatch() }
-    val densityScale = if (watch && !alreadyWatch && configuration.screenWidthDp > 0) {
-        (configuration.screenWidthDp / WatchTargetWidthDp).coerceIn(WatchMinScale, 1f)
-    } else {
-        1f
-    }
-    // ShizukuTheme is wrapped around the setup screen and again around the main app. Scaling the
-    // second one too would make the watch UI 0.56x instead of 0.75x, so LocalWatch doubles as the
-    // marker that this tree has already been scaled.
-    val density = if (densityScale == 1f) {
-        inheritedDensity
-    } else {
-        Density(inheritedDensity.density * densityScale, inheritedDensity.fontScale)
-    }
     val prefs = ShizukuSettings.getPreferences()
 
     val darkTheme = when (ShizukuSettings.getNightMode()) {
@@ -209,21 +148,84 @@ fun ShizukuTheme(content: @Composable () -> Unit) {
         }
     }
 
-    val television = remember { EnvironmentUtils.isTelevision() }
+    val primaryColor = colorScheme.primary
+    val miuixColors = remember(darkTheme, useSystemColor, amoled, primaryColor, colorScheme) {
+        if (darkTheme) {
+            if (useSystemColor) {
+                top.yukonga.miuix.kmp.theme.darkColorScheme(
+                    primary = primaryColor,
+                    primaryVariant = primaryColor,
+                    surface = if (amoled) Color.Black else colorScheme.surface,
+                    background = if (amoled) Color.Black else colorScheme.background,
+                    surfaceContainer = if (amoled) Color(0xFF161B22) else colorScheme.surfaceContainer,
+                    surfaceVariant = if (amoled) Color(0xFF161B22) else colorScheme.surfaceContainerHigh
+                )
+            } else {
+                top.yukonga.miuix.kmp.theme.darkColorScheme(
+                    primary = primaryColor,
+                    primaryVariant = primaryColor,
+                    surface = if (amoled) Color.Black else moe.shizuku.manager.maxhz.TitaniumDark.BackgroundTop,
+                    background = if (amoled) Color.Black else moe.shizuku.manager.maxhz.TitaniumDark.BackgroundMid,
+                    surfaceContainer = if (amoled) Color(0xFF161B22) else moe.shizuku.manager.maxhz.TitaniumDark.BackgroundTop,
+                    surfaceVariant = if (amoled) Color(0xFF161B22) else moe.shizuku.manager.maxhz.TitaniumDark.BackgroundTop
+                )
+            }
+        } else {
+            if (useSystemColor) {
+                top.yukonga.miuix.kmp.theme.lightColorScheme(
+                    primary = primaryColor,
+                    primaryVariant = primaryColor,
+                    surface = colorScheme.surface,
+                    background = colorScheme.background,
+                    surfaceContainer = colorScheme.surfaceContainer,
+                    surfaceVariant = colorScheme.surfaceContainerHigh
+                )
+            } else {
+                top.yukonga.miuix.kmp.theme.lightColorScheme(
+                    primary = primaryColor,
+                    primaryVariant = primaryColor,
+                    surface = moe.shizuku.manager.maxhz.GlassLight.BackgroundTop,
+                    background = moe.shizuku.manager.maxhz.GlassLight.BackgroundMid,
+                    surfaceContainer = Color(0xFFFFFFFF),
+                    surfaceVariant = Color(0xFFFFFFFF)
+                )
+            }
+        }
+    }
+
+    val miuixTextStyles = remember {
+        top.yukonga.miuix.kmp.theme.defaultTextStyles(
+            main = androidx.compose.ui.text.TextStyle(fontSize = androidx.compose.ui.unit.TextUnit(14f, androidx.compose.ui.unit.TextUnitType.Sp)),
+            paragraph = androidx.compose.ui.text.TextStyle(fontSize = androidx.compose.ui.unit.TextUnit(13f, androidx.compose.ui.unit.TextUnitType.Sp), lineHeight = androidx.compose.ui.unit.TextUnit(17.5f, androidx.compose.ui.unit.TextUnitType.Sp)),
+            body1 = androidx.compose.ui.text.TextStyle(fontSize = androidx.compose.ui.unit.TextUnit(13f, androidx.compose.ui.unit.TextUnitType.Sp), lineHeight = androidx.compose.ui.unit.TextUnit(17.5f, androidx.compose.ui.unit.TextUnitType.Sp)),
+            body2 = androidx.compose.ui.text.TextStyle(fontSize = androidx.compose.ui.unit.TextUnit(11.5f, androidx.compose.ui.unit.TextUnitType.Sp), lineHeight = androidx.compose.ui.unit.TextUnit(15.5f, androidx.compose.ui.unit.TextUnitType.Sp)),
+            button = androidx.compose.ui.text.TextStyle(fontSize = androidx.compose.ui.unit.TextUnit(13f, androidx.compose.ui.unit.TextUnitType.Sp), fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
+            footnote1 = androidx.compose.ui.text.TextStyle(fontSize = androidx.compose.ui.unit.TextUnit(11f, androidx.compose.ui.unit.TextUnitType.Sp)),
+            footnote2 = androidx.compose.ui.text.TextStyle(fontSize = androidx.compose.ui.unit.TextUnit(10.5f, androidx.compose.ui.unit.TextUnitType.Sp)),
+            headline1 = androidx.compose.ui.text.TextStyle(fontSize = androidx.compose.ui.unit.TextUnit(14f, androidx.compose.ui.unit.TextUnitType.Sp), fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
+            headline2 = androidx.compose.ui.text.TextStyle(fontSize = androidx.compose.ui.unit.TextUnit(13f, androidx.compose.ui.unit.TextUnitType.Sp), fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
+            subtitle = androidx.compose.ui.text.TextStyle(fontSize = androidx.compose.ui.unit.TextUnit(11.5f, androidx.compose.ui.unit.TextUnitType.Sp), fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+            title1 = androidx.compose.ui.text.TextStyle(fontSize = androidx.compose.ui.unit.TextUnit(19f, androidx.compose.ui.unit.TextUnitType.Sp), fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+            title2 = androidx.compose.ui.text.TextStyle(fontSize = androidx.compose.ui.unit.TextUnit(16.5f, androidx.compose.ui.unit.TextUnitType.Sp), fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+            title3 = androidx.compose.ui.text.TextStyle(fontSize = androidx.compose.ui.unit.TextUnit(15f, androidx.compose.ui.unit.TextUnitType.Sp), fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+            title4 = androidx.compose.ui.text.TextStyle(fontSize = androidx.compose.ui.unit.TextUnit(12f, androidx.compose.ui.unit.TextUnitType.Sp), fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+        )
+    }
 
     CompositionLocalProvider(
-        LocalDensity provides density,
-        LocalWatch provides (alreadyWatch || watch),
-        LocalAmoledTheme provides amoled,
-        LocalTelevision provides television,
-        LocalRippleConfiguration provides
-            if (television) TelevisionRipple else LocalRippleConfiguration.current
+        LocalIsDarkTheme provides darkTheme,
+        LocalAmoledTheme provides amoled
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
-            motionScheme = MotionScheme.expressive(),
-            content = content
-        )
+            motionScheme = MotionScheme.expressive()
+        ) {
+            top.yukonga.miuix.kmp.theme.MiuixTheme(
+                colors = miuixColors,
+                textStyles = miuixTextStyles,
+                content = content
+            )
+        }
     }
 }
 

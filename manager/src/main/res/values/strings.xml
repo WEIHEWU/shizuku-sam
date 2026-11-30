@@ -4,7 +4,7 @@
       docs/translations.md. Uploading this file is also what applies its settings over there, so
       a change here reaches translators on the next push and not before.
     -->
-    <string name="app_name" translatable="false">Shizuku-Next</string>
+    <string name="app_name" translatable="false">Shizuku</string>
 
     <!-- To translators: you can leave your here -->
     <string name="home_status_adb_wireless">adb</string>
@@ -1558,5 +1558,10 @@
 <string name="install_source_shell">Shell</string>
 <string name="install_source_google_package_installer">Google Package Installer</string>
 <string name="install_source_aosp_package_installer">AOSP Package Installer</string>
+
+<string name="tab_hardware">Hardware</string>
+<string name="tab_rules">App Rules</string>
+<string name="accessibility_service_unified_label">Shizuku · 刷新率感知</string>
+<string name="accessibility_service_unified_description">Detects foreground apps for per-app refresh rate rules and automatic game mode switching.</string>
 
 </resources>

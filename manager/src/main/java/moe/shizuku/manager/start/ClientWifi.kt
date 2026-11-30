@@ -14,7 +14,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import moe.shizuku.manager.AppConstants
 import moe.shizuku.manager.ShizukuSettings
-import moe.shizuku.manager.manage.WifiControl
 import moe.shizuku.manager.utils.Diag
 
 /**
@@ -161,15 +160,6 @@ object ClientWifi {
                 Diag.info(AppConstants.TAG, "Wi-Fi switched back on through the Wi-Fi service")
                 return@launch
             }
-            val viaShell = WifiControl.enable()
-            Diag.info(
-                AppConstants.TAG,
-                when (viaShell) {
-                    true -> "Wi-Fi switched back on through the shell"
-                    false -> "the shell could not switch Wi-Fi back on"
-                    null -> "Wi-Fi is off and there is no shell yet to switch it on with"
-                }
-            )
         }
     }
 }

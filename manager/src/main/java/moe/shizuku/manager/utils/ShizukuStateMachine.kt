@@ -13,33 +13,13 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import moe.shizuku.manager.ShizukuApplication
 import moe.shizuku.manager.ShizukuSettings
-import moe.shizuku.manager.manage.Hiding
 import moe.shizuku.manager.utils.Diag
-import moe.shizuku.manager.manage.HidingGrants
-import moe.shizuku.manager.manage.LabsReapply
 import moe.shizuku.manager.receiver.ShizukuReceiverStarter
 import moe.shizuku.manager.start.grantLocalHotspotPermissionIfNeeded
 import moe.shizuku.manager.start.grantWriteSecureSettingsIfNeeded
 import rikka.shizuku.Shizuku
 
 private val appContext = ShizukuApplication.appContext
-
-/**
- * The same one-time handing over, for the two grants the hiding lists need.
- *
- * Only while a list is actually in use, which is where this deliberately differs from the
- * permission granted beside it: that one is needed by the start flow itself, while these two are
- * only ever read by the hiding watch - and usage access is a real special-access grant, not one
- * of the harmless ones. Somebody who has never made a hiding list should not be handing it out.
- *
- * It exists because the permission above it is granted here, on the server being seen running,
- * and hiding's two have no better trigger: this is the moment the shell becomes available, and
- * without a shell there is nothing to ask with.
- */
-private fun grantHidingAccessIfListsAreInUse() {
-    if (!Hiding.hasAnyApp()) return
-    HidingGrants.ensureQuietly()
-}
 
 object ShizukuStateMachine {
 
@@ -95,13 +75,6 @@ object ShizukuStateMachine {
                 // ungranted on a fresh install because its own ask is for a different
                 // permission there - see [localHotspotPermission].
                 grantLocalHotspotPermissionIfNeeded()
-                grantHidingAccessIfListsAreInUse()
-                // And whatever the platform has lost: a block is its state and goes with the
-                // framework - a full reboot or a soft one - while the list of what was blocked is
-                // this app's. This is the first moment there is a server to run the commands
-                // with, and the platform is asked what is still in place rather than a reboot
-                // being guessed at.
-                LabsReapply.putBack()
                 // Remember how the server was launched so later background starts
                 // know whether to use root or wireless debugging (previously done by
                 // the removed HomeViewModel).
@@ -195,9 +168,6 @@ object ShizukuStateMachine {
                 PackageManager.PERMISSION_GRANTED
             if (!granted) return
 
-            if (ShizukuSettings.getAutoDisableUsbDebugging()) {
-                Settings.Global.putInt(appContext.contentResolver, Settings.Global.ADB_ENABLED, 0)
-            }
             // Wireless debugging is kept on by default that is what lets Shizuku restart
             // with no Wi-Fi so turning it off with Shizuku is opt-in. The opt-in is
             // ignored while the experiment that keeps it on without a network is in use:
@@ -238,7 +208,6 @@ object ShizukuStateMachine {
         if (state == State.RUNNING) {
             grantWriteSecureSettingsIfNeeded()
             grantLocalHotspotPermissionIfNeeded()
-            grantHidingAccessIfListsAreInUse()
         }
         return state
     }

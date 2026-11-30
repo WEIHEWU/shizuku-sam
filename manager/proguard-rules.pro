@@ -93,3 +93,4 @@
 
 -dontwarn androidx.window.extensions.**
 -dontwarn androidx.window.sidecar.**
+-dontwarn android.hardware.fingerprint.FingerprintManager**

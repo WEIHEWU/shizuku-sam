@@ -30,6 +30,6 @@ def gitCommitCount = Integer.parseInt("git rev-list --count HEAD".execute([], pr
 def baseVersionName = "14.0.41"
 def isBeta = project.hasProperty("beta")
 ext {
-    versionCode = gitCommitCount
+    versionCode = 140041
     versionName = "${baseVersionName}${if (isBeta) "-beta" else ""}-next"
 }

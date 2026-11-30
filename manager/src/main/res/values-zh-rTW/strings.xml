@@ -1246,4 +1246,8 @@
     <string name="install_spoof_source">偽造安裝來源</string>
     <string name="install_spoof_source_desc">告訴 Android 是哪個套件安裝了這個應用程式。</string>
     <string name="install_source_shell">終端</string>
+    <string name="tab_hardware">效能硬體</string>
+    <string name="tab_rules">應用規則</string>
+    <string name="accessibility_service_unified_label">Shizuku · 更新率感知</string>
+    <string name="accessibility_service_unified_description">用於感知前景應用，實現分應用更新率規則與遊戲模式自動切換。</string>
 </resources>

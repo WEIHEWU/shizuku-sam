@@ -93,15 +93,6 @@ class WatchdogService : Service() {
                     ShizukuSettings.getManuallyStopped() ->
                         Diag.debug(TAG, "Server was stopped on purpose, nothing to report")
 
-                    // A hiding list took the debugging transport away for an app that is open, and
-                    // the server rode on it. That is the hide working, not a crash: no notice, and
-                    // no start, which would only write the toggle back on. The watch asks for a
-                    // start itself once nothing is hidden; the retry stays armed behind it.
-                    HidingWatchService.holding() -> {
-                        Diag.debug(TAG, "Server went down under a hiding hold, nothing to report")
-                        pendingRestart = true
-                    }
-
                     else -> {
                         Diag.warn(TAG, "Server died: reporting it and starting it again")
                         showCrashNotification()
@@ -301,16 +292,6 @@ class WatchdogService : Service() {
         // has been posted, and the way back is a start they asked for themselves.
         if (breaker.open) {
             Diag.debug(TAG, "Restart attempt skipped: the breaker is open")
-            return
-        }
-
-        // A list is holding the debugging toggle off for an app the user has open. A start could
-        // not work - it needs that very toggle - and the attempt would write the toggle back on,
-        // which is the opposite of what the list is for. Waited out rather than tried: the watch
-        // asks for a start itself the moment nothing is hidden any more.
-        if (HidingWatchService.holding()) {
-            Diag.debug(TAG, "Restart attempt skipped: hiding is holding the debugging toggle off")
-            pendingRestart = true
             return
         }
 

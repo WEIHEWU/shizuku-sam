@@ -1449,4 +1449,8 @@
     <string name="install_source_shell">终端</string>
     <string name="install_source_google_package_installer">Google 包安装器</string>
     <string name="install_source_aosp_package_installer">AOSP 包安装器</string>
+    <string name="tab_hardware">性能硬件</string>
+    <string name="tab_rules">应用规则</string>
+    <string name="accessibility_service_unified_label">Shizuku · 刷新率感知</string>
+    <string name="accessibility_service_unified_description">用于感知前台应用，实现分应用刷新率规则、游戏自动切档与开发者选项 120Hz 引导。</string>
 </resources>

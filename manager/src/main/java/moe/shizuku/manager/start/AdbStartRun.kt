@@ -7,7 +7,6 @@ import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
-import moe.shizuku.manager.service.HidingWatchService
 import androidx.core.app.NotificationCompat
 import java.io.EOFException
 import java.io.IOException
@@ -33,9 +32,9 @@ import moe.shizuku.manager.adb.StartProgress
 import moe.shizuku.manager.adb.WirelessPortHunt
 import moe.shizuku.manager.adb.AdbPairingRequiredException
 import moe.shizuku.manager.adb.AdbStarter
+import moe.shizuku.manager.MainActivity
 import moe.shizuku.manager.receiver.ShizukuReceiverStarter
 import moe.shizuku.manager.receiver.ShizukuReceiverStarter.WorkerState
-import moe.shizuku.manager.settings.BugReportDialogActivity
 import moe.shizuku.manager.starter.Starter
 import moe.shizuku.manager.utils.EnvironmentUtils
 import moe.shizuku.manager.utils.ShizukuStateMachine
@@ -139,18 +138,6 @@ class AdbStartRun(
         if (!reserved) beginAttempt()
 
         try {
-            // A hiding list is holding a debugging toggle off for an app the user has open. Every
-            // path below that needs one writes it back on if it finds it off, so an attempt now is
-            // not a start that fails - it is a start that undoes the hide and then fails. Deferred
-            // instead: the watch asks for a start itself once nothing is hidden.
-            if (HidingWatchService.holding()) {
-                Diag.info(
-                    AppConstants.TAG,
-                    "Start deferred: hiding is holding the debugging toggle off"
-                )
-                return Outcome.SUCCESS
-            }
-
             return startServer()
         } finally {
             endAttempt()
@@ -929,7 +916,7 @@ class AdbStartRun(
         val msgNotif = "${context.getString(startMethodLabelRes(requestedMethod))} · " +
             "$e. ${context.getString(R.string.wadb_error_notify_dev)}"
 
-        val intent = Intent(context, BugReportDialogActivity::class.java).apply {
+        val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
         }
         val pendingIntent = PendingIntent.getActivity(
