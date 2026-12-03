@@ -49,12 +49,24 @@ object AppIconCache {
     }
 
     private val labelCache = LruCache<String, String>(MAX_LABEL_CACHE_ENTRIES)
+    private val packageLabelCache = LruCache<String, String>(MAX_LABEL_CACHE_ENTRIES)
 
     private fun bitmapKey(packageName: String, userId: Int, sizePx: Int): String =
         "$packageName#$userId@$sizePx"
 
     private fun labelKey(packageName: String, userId: Int, lastUpdateTime: Long): String =
         "$packageName#$userId:$lastUpdateTime"
+
+    private fun packageLabelKey(packageName: String, userId: Int): String =
+        "$packageName#$userId"
+
+    private fun sweepNativeIfNeeded() {
+        if (decodedSinceSweep.incrementAndGet() >= NATIVE_SWEEP_BATCH) {
+            decodedSinceSweep.set(0)
+            Runtime.getRuntime().gc()
+            System.runFinalization()
+        }
+    }
 
     fun getBitmap(packageName: String, userId: Int, sizePx: Int): Bitmap? {
         val targetSize = sizePx.coerceIn(MIN_ICON_PX, MAX_ICON_PX)
@@ -104,12 +116,70 @@ object AppIconCache {
                 }
 
                 // 滚动批量解码期间，每 16 个图标触发一次后台原生回收，及时释放 AdaptiveIconDrawable 临时层位图
-                if (decodedSinceSweep.incrementAndGet() >= NATIVE_SWEEP_BATCH) {
-                    decodedSinceSweep.set(0)
-                    Runtime.getRuntime().gc()
-                    System.runFinalization()
-                }
+                sweepNativeIfNeeded()
                 bitmap
+            }
+        }
+    }
+
+    /**
+     * 非阻塞读取已缓存名称或 PackageInfo 内置的 nonLocalizedLabel，绝不触发 loadLabel / .apk mmap。
+     */
+    fun peekLabel(pi: PackageInfo): String? {
+        val ai = pi.applicationInfo ?: return pi.packageName
+        val userId = UserHandleCompat.getUserId(ai.uid)
+        val key = labelKey(pi.packageName, userId, pi.lastUpdateTime)
+        labelCache[key]?.let { return it }
+
+        val nonLocalized = ai.nonLocalizedLabel?.toString()?.takeIf { it.isNotBlank() }
+        if (nonLocalized != null) {
+            labelCache.put(key, nonLocalized)
+            packageLabelCache.put(packageLabelKey(pi.packageName, userId), nonLocalized)
+            return nonLocalized
+        }
+        return null
+    }
+
+    /**
+     * 非阻塞读取按包名缓存的名称，绝不触发 IPC 或 .apk mmap。
+     */
+    fun peekLabel(packageName: String, userId: Int = UserHandleCompat.myUserId()): String? {
+        return packageLabelCache[packageLabelKey(packageName, userId)]
+    }
+
+    /**
+     * 在受限并发的 decodeDispatcher 上异步解析应用名称，按 16 项节奏触发原生回收，防止批量 loadLabel 堆积 ApkAssets。
+     */
+    suspend fun loadLabelAsync(
+        context: Context,
+        packageName: String,
+        pi: PackageInfo? = null,
+        userId: Int = UserHandleCompat.getUserId(pi?.applicationInfo?.uid ?: (UserHandleCompat.myUserId() * 100000))
+    ): String {
+        if (pi != null) {
+            peekLabel(pi)?.let { return it }
+        } else {
+            peekLabel(packageName, userId)?.let { return it }
+        }
+
+        val appCtx = context.applicationContext
+        return withContext(decodeDispatcher) {
+            if (pi != null) {
+                peekLabel(pi)?.let { return@withContext it }
+                val resolved = resolveLabel(appCtx.packageManager, pi)
+                sweepNativeIfNeeded()
+                resolved
+            } else {
+                peekLabel(packageName, userId)?.let { return@withContext it }
+                val resolvedPi = InstalledPackages.one(appCtx, packageName, 0)
+                if (resolvedPi == null) {
+                    packageLabelCache.put(packageLabelKey(packageName, userId), packageName)
+                    return@withContext packageName
+                }
+                val resolved = resolveLabel(appCtx.packageManager, resolvedPi)
+                packageLabelCache.put(packageLabelKey(packageName, userId), resolved)
+                sweepNativeIfNeeded()
+                resolved
             }
         }
     }
@@ -132,6 +202,7 @@ object AppIconCache {
             ?: pi.packageName
 
         labelCache.put(key, resolved)
+        packageLabelCache.put(packageLabelKey(pi.packageName, userId), resolved)
         return resolved
     }
 
@@ -147,11 +218,12 @@ object AppIconCache {
      * 立即清空图标缓存并触发 NativeAllocationRegistry 回收，确保不留存 4 MB 缓存与临时原生 Bitmap。
      */
     fun onUiStopped() {
-        val hadItems = bitmapCache.size() > 0 || labelCache.size() > 0
+        val hadItems = bitmapCache.size() > 0 || labelCache.size() > 0 || packageLabelCache.size() > 0
         val hadDirtyNative = dirtyNativeAllocations.getAndSet(false)
         decodedSinceSweep.set(0)
         bitmapCache.evictAll()
         labelCache.evictAll()
+        packageLabelCache.evictAll()
         if (hadItems || hadDirtyNative) {
             Runtime.getRuntime().gc()
             System.runFinalization()
@@ -166,11 +238,13 @@ object AppIconCache {
         }
         if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
             labelCache.evictAll()
+            packageLabelCache.evictAll()
         }
     }
 
     fun evictAll() {
         bitmapCache.evictAll()
         labelCache.evictAll()
+        packageLabelCache.evictAll()
     }
 }

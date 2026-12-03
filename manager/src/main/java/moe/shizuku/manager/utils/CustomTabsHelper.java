@@ -5,12 +5,17 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.net.Uri;
+import android.os.Build;
+import android.view.Window;
+import android.view.WindowManager;
 
+import androidx.appcompat.app.AlertDialog;
 import androidx.browser.customtabs.CustomTabsIntent;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import moe.shizuku.manager.R;
+import moe.shizuku.manager.maxhz.GlassTokensKt;
 import rikka.core.util.ClipboardUtils;
 import rikka.html.text.HtmlCompat;
 
@@ -76,11 +81,24 @@ public class CustomTabsHelper {
                 try {
                     ClipboardUtils.put(context, url);
 
-                    new MaterialAlertDialogBuilder(context)
+                    AlertDialog dialog = new MaterialAlertDialogBuilder(context)
                         .setTitle(R.string.dialog_cannot_open_browser_title)
                         .setMessage(HtmlCompat.fromHtml(context.getString(R.string.toast_copied_to_clipboard)))
                         .setPositiveButton(android.R.string.ok, null)
-                        .show();
+                        .create();
+                    dialog.show();
+                    Window win = dialog.getWindow();
+                    if (win != null) {
+                        win.setBackgroundDrawableResource(R.drawable.bg_glass_dialog);
+                        win.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+                        win.setDimAmount(GlassTokensKt.GLASS_DIALOG_SCRIM_ALPHA);
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            win.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
+                            WindowManager.LayoutParams lp = win.getAttributes();
+                            lp.setBlurBehindRadius((int) (28f * context.getResources().getDisplayMetrics().density));
+                            win.setAttributes(lp);
+                        }
+                    }
                 } catch (Throwable ignored) {
                 }
             }

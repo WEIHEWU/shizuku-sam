@@ -132,4 +132,23 @@
         <item name="layout">@layout/preference_empty</item>
     </style>
 
+    <style name="ShapeAppearanceOverlay.GlassDialog" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">28dp</item>
+    </style>
+
+    <style name="MaterialAlertDialog.Glass" parent="MaterialAlertDialog.Material3">
+        <item name="shapeAppearanceOverlay">@style/ShapeAppearanceOverlay.GlassDialog</item>
+    </style>
+
+    <style name="Base.GlassMaterialAlertDialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="alertDialogStyle">@style/MaterialAlertDialog.Glass</item>
+        <item name="colorSurface">@color/glass_dialog_bg</item>
+        <item name="colorSurfaceContainerHigh">@color/glass_dialog_bg</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.45</item>
+    </style>
+
+    <style name="GlassMaterialAlertDialog" parent="Base.GlassMaterialAlertDialog" />
+
 </resources>

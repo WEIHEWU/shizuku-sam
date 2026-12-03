@@ -13,7 +13,7 @@
 
 ## 📌 Positioning
 
-**Shizuku Sam (`v14.0.42-next`)** is rebuilt cleanly from upstream **[Shizuku-Next](https://github.com/rushiranpise/Shizuku-Next)**:
+**Shizuku Sam (`v14.0.43-next`)** is rebuilt cleanly from upstream **[Shizuku-Next](https://github.com/rushiranpise/Shizuku-Next)**:
 
 - **Untouched Upstream Startup & Keep-Alive Core**: Preserves upstream wireless debugging discovery (`AdbMdns` / `AdbStarter` / `AdbStartWorker`), boot & direct-boot auto-start (`BootCompleteReceiver` / `LockedBootStartService`), Watchdog recovery (`WatchdogService`), and Wi-Fi reconnection logic with zero modifications to core startup directories.
 - **Physically Debloated (~3.6 MB Release APK)**: Completely removes unused upstream `Modules`, `Labs`, Stealth Mode, auto-disable USB debugging, duplicate pairing accessibility service, TV/Watch remnants, and unneeded permissions/resources, shipping only `arm64-v8a` / `armeabi-v7a`.
@@ -64,7 +64,7 @@
 
 | Branch | Purpose |
 | :--- | :--- |
-| **`main`** | **Samsung Phone Edition (Primary)** — `v14.0.42-next` built on the clean `Shizuku-Next` base |
+| **`main`** | **Samsung Phone Edition (Primary)** — `v14.0.43-next` built on the clean `Shizuku-Next` base |
 | **`watch`** | **Wear OS Watch Edition** — Dedicated branch tailored for Galaxy Watch / Wear OS devices |
 | **`legacy-v13`** | **Legacy Archive** — Full archive of the previous `v13.8.x` codebase |
 
@@ -73,12 +73,12 @@
 ## 🔄 Upgrade & Installation
 
 - **Package ID**: `moe.shizuku.privileged.api`
-- **Version**: `v14.0.42-next` (`versionCode = 140042`)
+- **Version**: `v14.0.43-next` (`versionCode = 140043`)
 - **APK Size**: **~3.6 MB**
 - **Signing Certificate SHA-256**: `b286c0089231030f28025e44de1e019f8969dbc9859191949ce331c4902c35c2`
-- **In-Place Upgrade**: Shares the exact package name and signing key with legacy `v13.8.x` (`140042` > `130854`), allowing direct overwrite without data loss:
+- **In-Place Upgrade**: Shares the exact package name and signing key with legacy `v13.8.x` (`140043` > `130854`), allowing direct overwrite without data loss:
   ```bash
-  adb install -r releases/Shizuku-Sam-v14.0.42-next.apk
+  adb install -r releases/Shizuku-Sam-v14.0.43-next.apk
   ```
 
 ---

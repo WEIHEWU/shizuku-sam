@@ -1874,4 +1874,22 @@
     <string name="maxhz_a11y_find_in_installed">Find \"%1$s\" in Installed Apps and enable the accessibility service</string>
     <string name="maxhz_a11y_restricted_menu_toast">Tap the top-right ⋮ menu and choose \"Allow restricted settings\"</string>
     <string name="maxhz_a11y_app_details_error_toast">Unable to open App Info settings</string>
+    <string name="common_system_badge">System</string>
+    <string name="picker_select_all_shown">Select All</string>
+    <string name="picker_clear_selection">Clear</string>
+    <string name="picker_confirm_count">Confirm (%1$d)</string>
+    <string name="picker_empty_apps">No matching apps found</string>
+    <string name="maxhz_pick_rule_apps_title">Select Apps for Refresh Rule</string>
+    <string name="maxhz_batch_rule_editor_title">Batch Configure Rule (%1$d Apps)</string>
+    <string name="maxhz_rules_batch_saved_toast">Saved refresh rate rule for %1$d apps</string>
+    <string name="maxhz_aot_start_count_btn">Start Compile (%1$d)</string>
+    <string name="maxhz_doze_wl_add_apps_btn">+ Add Apps</string>
+    <string name="maxhz_doze_wl_pick_title">Add to Doze Whitelist</string>
+    <string name="maxhz_doze_wl_show_system">Show built-in system whitelist (%1$d)</string>
+    <string name="maxhz_doze_wl_batch_manage">Batch Remove</string>
+    <string name="maxhz_doze_wl_batch_done">Done</string>
+    <string name="maxhz_doze_wl_remove_selected">Remove Selected (%1$d)</string>
+    <string name="maxhz_doze_wl_empty_user">No user-whitelisted apps</string>
+    <string name="maxhz_doze_wl_search_hint">Search whitelisted apps or packages</string>
+    <string name="maxhz_manual_pkg_toggle">Manual package input</string>
 </resources>

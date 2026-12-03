@@ -6,4 +6,7 @@
     <color name="widget_text_dim">#B3FFFFFF</color>
 
     <color name="widget_icon_tint">#FFFFFFFF</color>
+
+    <color name="glass_dialog_bg">#E6161B22</color>
+    <color name="glass_dialog_stroke">#33FFFFFF</color>
 </resources>

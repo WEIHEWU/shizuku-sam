@@ -3,125 +3,245 @@ package moe.shizuku.manager.home
 import android.annotation.SuppressLint
 import android.app.Application
 import android.app.Dialog
-import android.content.ActivityNotFoundException
 import android.content.DialogInterface
-import android.content.Intent
-import android.os.Build
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Build.VERSION_CODES
 import android.os.Bundle
-import android.provider.Settings
 import android.view.Gravity
-import android.view.LayoutInflater
+import android.view.ViewGroup
+import android.view.Window
 import android.view.WindowManager
 import android.widget.Toast
+import androidx.activity.ComponentDialog
 import androidx.annotation.RequiresApi
-import androidx.appcompat.app.AlertDialog
-import androidx.core.widget.doAfterTextChanged
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import androidx.lifecycle.Observer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.launch
 import moe.shizuku.manager.R
 import moe.shizuku.manager.ShizukuSettings
-import moe.shizuku.manager.adb.*
-import moe.shizuku.manager.databinding.AdbPairDialogBinding
+import moe.shizuku.manager.adb.AdbInvalidPairingCodeException
+import moe.shizuku.manager.adb.AdbKey
+import moe.shizuku.manager.adb.AdbKeyException
+import moe.shizuku.manager.adb.AdbMdns
+import moe.shizuku.manager.adb.AdbPairingClient
+import moe.shizuku.manager.adb.PreferenceAdbKeyStore
+import moe.shizuku.manager.maxhz.GlassButtonStyle
+import moe.shizuku.manager.maxhz.GlassDialogSurface
+import moe.shizuku.manager.maxhz.GlassOutlinedTextField
+import moe.shizuku.manager.maxhz.GlassPillButton
+import moe.shizuku.manager.ui.theme.LocalAmoledTheme
+import moe.shizuku.manager.ui.theme.LocalIsDarkTheme
+import moe.shizuku.manager.ui.theme.ShizukuTheme
 import moe.shizuku.manager.utils.SettingsHelper
-import moe.shizuku.manager.utils.SettingsPage
 import java.net.ConnectException
 
 @RequiresApi(VERSION_CODES.R)
 class AdbPairDialogFragment : DialogFragment() {
-
-    private lateinit var binding: AdbPairDialogBinding
 
     /** Run when the dialog closes, including a successful pairing. */
     var dismissAction: (() -> Unit)? = null
 
     private val viewModel: ViewModel by activityViewModels()
 
+    private val pairingCodeState = mutableStateOf("")
+    private val portState = mutableStateOf("")
+    private val pairingCodeErrorState = mutableStateOf<String?>(null)
+    private val portErrorState = mutableStateOf<String?>(null)
+
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         val context = requireContext()
-        binding = AdbPairDialogBinding.inflate(LayoutInflater.from(context))
-
-        val builder = MaterialAlertDialogBuilder(context).apply {
-            setTitle(R.string.dialog_adb_pairing_title)
-            setView(binding.root)
-            setNegativeButton(android.R.string.cancel, null)
-            setPositiveButton(android.R.string.ok, null)
-        }
-        val dialog = builder.create()
-        dialog.setCanceledOnTouchOutside(false)
-        dialog.setOnShowListener { onDialogShow(dialog) }
-        return dialog
-    }
-
-    private fun onDialogShow(dialog: AlertDialog) {
-        binding.pairingCode.editText!!.doAfterTextChanged {
-            binding.pairingCode.error = null
-        }
-
-        binding.pairingCode.error = null
-
-        binding.developerOptions.setOnClickListener {
-            SettingsHelper.launchOrHighlightWirelessDebugging(it.context)
-        }
-
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val context = it.context
-            val port = try {
-                binding.port.editText!!.text.toString().toInt()
-            } catch (e: Exception) {
-                -1
-            }
-            if (port > 65535 || port < 1) {
-                binding.port.error = context.getString(R.string.dialog_adb_invalid_port)
-                return@setOnClickListener
-            }
-
-            val password = binding.pairingCode.editText!!.text.toString()
-
-            viewModel.run(port, password)
-        }
-
-        // Discovery normally fills this in. When it finds nothing, the port shown in the
-        // system pairing dialog can be typed instead, so the field stays usable either way.
-        viewModel.port.observe(this) { port ->
-            val field = binding.port.editText!!
-            if (port > 0 && field.text.isNullOrEmpty()) {
-                field.setText(port.toString())
+        val hostDialog = ComponentDialog(context).apply {
+            requestWindowFeature(Window.FEATURE_NO_TITLE)
+            setCanceledOnTouchOutside(false)
+            window?.let { win ->
+                win.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             }
         }
-    }
 
-    override fun onActivityCreated(savedInstanceState: Bundle?) {
-        super.onActivityCreated(savedInstanceState)
+        val composeView = ComposeView(context).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                ShizukuTheme {
+                    val isDark = LocalIsDarkTheme.current || LocalAmoledTheme.current
+                    val primaryColor = MaterialTheme.colorScheme.primary
+                    val ctx = LocalContext.current
 
-        val context = requireContext()
+                    var pairingCode by remember { pairingCodeState }
+                    var port by remember { portState }
+                    var pairingCodeError by remember { pairingCodeErrorState }
+                    var portError by remember { portErrorState }
 
-        viewModel.result.observe(this) {
-            if (it == null) {
-                dismissAllowingStateLoss()
-            } else {
-                when (it) {
-                    is ConnectException -> {
-                        binding.port.error = context.getString(R.string.cannot_connect_port)
+                    LaunchedEffect(pairingCode) {
+                        if (pairingCodeError != null) pairingCodeError = null
                     }
-                    is AdbInvalidPairingCodeException -> {
-                        binding.pairingCode.error = context.getString(R.string.paring_code_is_wrong)
+                    LaunchedEffect(port) {
+                        if (portError != null) portError = null
                     }
-                    is AdbKeyException -> {
-                        Toast.makeText(context, context.getString(R.string.adb_error_key_store), Toast.LENGTH_LONG)
-                            .apply { setGravity(Gravity.CENTER, 0, 0) }.show()
+
+                    GlassDialogSurface(
+                        title = stringResource(R.string.dialog_adb_pairing_title),
+                        summary = stringResource(R.string.dialog_adb_pairing_message_manual),
+                        window = hostDialog.window,
+                        onDismissRequest = { dismissAllowingStateLoss() }
+                    ) {
+                        GlassPillButton(
+                            text = stringResource(R.string.adb_pairing_developer_options),
+                            isDark = isDark,
+                            style = GlassButtonStyle.Regular,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { SettingsHelper.launchOrHighlightWirelessDebugging(ctx) }
+                        )
+
+                        GlassOutlinedTextField(
+                            value = pairingCode,
+                            onValueChange = { input ->
+                                pairingCode = input.filter(Char::isDigit).take(6)
+                                pairingCodeError = null
+                            },
+                            label = { Text(stringResource(R.string.dialog_adb_pairing_paring_code)) },
+                            isError = pairingCodeError != null,
+                            supportingText = pairingCodeError?.let { err ->
+                                { Text(err, fontSize = 11.5.sp) }
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            isDark = isDark,
+                            primaryColor = primaryColor,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        GlassOutlinedTextField(
+                            value = port,
+                            onValueChange = { input ->
+                                port = input.filter(Char::isDigit).take(5)
+                                portError = null
+                            },
+                            label = { Text(stringResource(R.string.dialog_adb_port)) },
+                            isError = portError != null,
+                            supportingText = portError?.let { err ->
+                                { Text(err, fontSize = 11.5.sp) }
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            isDark = isDark,
+                            primaryColor = primaryColor,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            GlassPillButton(
+                                text = stringResource(android.R.string.cancel),
+                                isDark = isDark,
+                                style = GlassButtonStyle.Regular,
+                                modifier = Modifier.weight(1f),
+                                onClick = { dismissAllowingStateLoss() }
+                            )
+                            GlassPillButton(
+                                text = stringResource(android.R.string.ok),
+                                isDark = isDark,
+                                style = GlassButtonStyle.Prominent(primaryColor),
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    val portInt = port.toIntOrNull() ?: -1
+                                    if (portInt > 65535 || portInt < 1) {
+                                        portError = ctx.getString(R.string.dialog_adb_invalid_port)
+                                        return@GlassPillButton
+                                    }
+                                    viewModel.run(portInt, pairingCode)
+                                }
+                            )
+                        }
                     }
                 }
             }
         }
+
+        hostDialog.setContentView(
+            composeView,
+            ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        return hostDialog
+    }
+
+    override fun onStart() {
+        super.onStart()
+        dialog?.window?.setLayout(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
+
+        val context = requireContext()
+        viewModel.port.observe(this, portObserver)
+        viewModel.result.observe(this, resultObserver)
+        // Keep context reference valid via requireContext() inside observer
+        observedContext = context
+    }
+
+    private var observedContext: android.content.Context? = null
+
+    private val portObserver = Observer<Int> { discoveredPort ->
+        if (discoveredPort > 0 && portState.value.isEmpty()) {
+            portState.value = discoveredPort.toString()
+        }
+    }
+
+    private val resultObserver = Observer<Throwable?> { error ->
+        val ctx = observedContext ?: return@Observer
+        if (error == null) {
+            dismissAllowingStateLoss()
+        } else {
+            when (error) {
+                is ConnectException -> {
+                    portErrorState.value = ctx.getString(R.string.cannot_connect_port)
+                }
+                is AdbInvalidPairingCodeException -> {
+                    pairingCodeErrorState.value = ctx.getString(R.string.paring_code_is_wrong)
+                }
+                is AdbKeyException -> {
+                    Toast.makeText(ctx, ctx.getString(R.string.adb_error_key_store), Toast.LENGTH_LONG)
+                        .apply { setGravity(Gravity.CENTER, 0, 0) }.show()
+                }
+            }
+        }
+    }
+
+    override fun onStop() {
+        viewModel.port.removeObserver(portObserver)
+        viewModel.result.removeObserver(resultObserver)
+        observedContext = null
+        super.onStop()
     }
 
     fun show(fragmentManager: FragmentManager) {
@@ -129,28 +249,9 @@ class AdbPairDialogFragment : DialogFragment() {
         show(fragmentManager, javaClass.simpleName)
     }
 
-    override fun onStart() {
-        super.onStart()
-        dialog?.window?.let { win ->
-            win.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            win.setDimAmount(moe.shizuku.manager.maxhz.GLASS_DIALOG_SCRIM_ALPHA)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                win.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                val blurPx = (28f * resources.displayMetrics.density).toInt()
-                win.attributes = win.attributes.apply {
-                    blurBehindRadius = blurPx
-                }
-            }
-        }
-    }
-
     override fun onDismiss(dialog: DialogInterface) {
         super.onDismiss(dialog)
         dismissAction?.invoke()
-    }
-
-    override fun getDialog(): AlertDialog? {
-        return super.getDialog() as AlertDialog?
     }
 }
 

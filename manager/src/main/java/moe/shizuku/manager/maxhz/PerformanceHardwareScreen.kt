@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -36,15 +37,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -76,15 +77,20 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import moe.shizuku.manager.R
 import moe.shizuku.manager.manage.InstalledPackages
-import moe.shizuku.manager.ui.component.AppIcon
+import moe.shizuku.manager.ui.component.AppPickerSelectionMode
+import moe.shizuku.manager.ui.component.GlassAppBadge
+import moe.shizuku.manager.ui.component.UnifiedAppPickerDialog
+import moe.shizuku.manager.ui.component.UnifiedAppRow
 import moe.shizuku.manager.ui.component.appLabel
 import moe.shizuku.manager.ui.theme.LocalAmoledTheme
 import moe.shizuku.manager.ui.theme.LocalIsDarkTheme
 import moe.shizuku.manager.utils.AccessibilityHelper
+import moe.shizuku.manager.utils.AppIconCache
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -826,32 +832,41 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
             summary = stringResource(R.string.maxhz_charge_dialog_summary),
             onDismissRequest = { showBatteryLimitDialog = false }
         ) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 listOf(80 to 75, 85 to 80, 90 to 85).forEach { (l, r) ->
-                    FilterChip(
+                    GlassFilterChip(
                         selected = limitText == l.toString() && rechargeText == r.toString(),
+                        label = "$l% / $r%",
+                        isDark = effectiveDark,
+                        primaryColor = primaryColor,
                         onClick = {
                             limitText = l.toString()
                             rechargeText = r.toString()
-                        },
-                        label = { Text("$l% / $r%") }
+                        }
                     )
                 }
             }
-            OutlinedTextField(
+            GlassOutlinedTextField(
                 value = limitText,
                 onValueChange = { limitText = it.filter(Char::isDigit).take(3) },
                 label = { Text(stringResource(R.string.maxhz_charge_stop_label)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                isDark = effectiveDark,
+                primaryColor = primaryColor,
                 modifier = Modifier.fillMaxWidth()
             )
-            OutlinedTextField(
+            GlassOutlinedTextField(
                 value = rechargeText,
                 onValueChange = { rechargeText = it.filter(Char::isDigit).take(3) },
                 label = { Text(stringResource(R.string.maxhz_charge_resume_label)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                isDark = effectiveDark,
+                primaryColor = primaryColor,
                 modifier = Modifier.fillMaxWidth()
             )
             Row(
@@ -1096,10 +1111,56 @@ fun PerformanceHardwareScreen(bottomPadding: Dp) {
     }
 
     if (showAotAppPickerDialog) {
-        AotAppPickerDialog(
-            context = context,
-            isDark = effectiveDark,
-            primaryColor = primaryColor,
+        var aotMode by remember { mutableStateOf("speed-profile") }
+        UnifiedAppPickerDialog(
+            title = stringResource(R.string.maxhz_aot_picker_job),
+            extraHeaderContent = {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    GlassFilterChip(
+                        selected = aotMode == "speed-profile",
+                        label = stringResource(R.string.maxhz_aot_mode_profile),
+                        isDark = effectiveDark,
+                        primaryColor = primaryColor,
+                        onClick = { aotMode = "speed-profile" }
+                    )
+                    GlassFilterChip(
+                        selected = aotMode == "speed",
+                        label = stringResource(R.string.maxhz_aot_mode_speed),
+                        isDark = effectiveDark,
+                        primaryColor = primaryColor,
+                        onClick = { aotMode = "speed" }
+                    )
+                }
+            },
+            selectionMode = AppPickerSelectionMode.Multi(
+                confirmText = { count -> stringResource(R.string.maxhz_aot_start_count_btn, count) },
+                onConfirm = { chosenPkgs ->
+                    showAotAppPickerDialog = false
+                    if (chosenPkgs.isEmpty()) return@Multi
+                    val selectedMode = aotMode
+                    scope.launch {
+                        val targets = withContext(Dispatchers.IO) {
+                            chosenPkgs.sorted().map { pkg ->
+                                pkg to AppIconCache.resolveLabel(context, pkg)
+                            }
+                        }
+                        AotCompileService.start(
+                            context,
+                            context.getString(R.string.maxhz_aot_picker_job),
+                            selectedMode,
+                            targets
+                        )
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.maxhz_aot_picker_started_toast, targets.size),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            ),
             onDismiss = { showAotAppPickerDialog = false }
         )
     }
@@ -1271,6 +1332,7 @@ private fun GameAutoConfigDialog(
     var delaySec by remember { mutableIntStateOf(exitDelay) }
     var pkgSet by remember { mutableStateOf(packages) }
     var manualPkg by remember { mutableStateOf("") }
+    var showManualInput by remember { mutableStateOf(false) }
     var showPicker by remember { mutableStateOf(false) }
 
     CenteredAppDialog(
@@ -1285,19 +1347,24 @@ private fun GameAutoConfigDialog(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(stringResource(R.string.maxhz_game_cfg_profile_label), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 listOf(
                     MaxHzPrefs.GAME_PROFILE_PERFORMANCE to stringResource(R.string.maxhz_mode_game),
                     MaxHzPrefs.GAME_PROFILE_SAVER to stringResource(R.string.maxhz_mode_saver),
                     MaxHzPrefs.GAME_PROFILE_DEFAULT to stringResource(R.string.maxhz_mode_default)
                 ).forEach { (key, label) ->
-                    FilterChip(
+                    GlassFilterChip(
                         selected = profile == key,
+                        label = label,
+                        isDark = isDark,
+                        primaryColor = primaryColor,
                         onClick = {
                             profile = key
                             MaxHzPrefs.setGameAutoTargetProfile(context, key)
-                        },
-                        label = { Text(label) }
+                        }
                     )
                 }
             }
@@ -1333,20 +1400,25 @@ private fun GameAutoConfigDialog(
             }
 
             Text(stringResource(R.string.maxhz_game_cfg_exit_delay), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 listOf(30, 60, 120).forEach { sec ->
-                    FilterChip(
+                    GlassFilterChip(
                         selected = delaySec == sec,
+                        label = stringResource(R.string.maxhz_seconds_short, sec),
+                        isDark = isDark,
+                        primaryColor = primaryColor,
                         onClick = {
                             delaySec = sec
                             MaxHzPrefs.setGameAutoPerformanceExitDelaySeconds(context, sec)
-                        },
-                        label = { Text(stringResource(R.string.maxhz_seconds_short, sec)) }
+                        }
                     )
                 }
             }
 
-            HorizontalDivider()
+            GlassDivider(isDark = isDark)
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1355,36 +1427,52 @@ private fun GameAutoConfigDialog(
             ) {
                 Text(stringResource(R.string.maxhz_game_cfg_list_label, pkgSet.size), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                 GlassPillButton(
-                    text = stringResource(R.string.maxhz_pick_installed_apps),
+                    text = stringResource(R.string.maxhz_doze_wl_add_apps_btn),
                     isDark = isDark,
-                    style = GlassButtonStyle.Regular,
+                    style = GlassButtonStyle.Prominent(primaryColor),
                     onClick = { showPicker = true }
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = manualPkg,
-                    onValueChange = { manualPkg = it.trim() },
-                    placeholder = { Text(stringResource(R.string.maxhz_manual_pkg_hint)) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                GlassPillButton(
-                    text = stringResource(R.string.common_add),
-                    isDark = isDark,
-                    style = GlassButtonStyle.Prominent(primaryColor),
-                    enabled = MaxHzPrefs.isValidPackageName(manualPkg),
-                    onClick = {
-                        MaxHzPrefs.addGameAutoPerformancePackage(context, manualPkg)
-                        pkgSet = MaxHzPrefs.gameAutoPerformancePackages(context)
-                        manualPkg = ""
-                    }
-                )
+            Text(
+                text = if (showManualInput) "▾ ${stringResource(R.string.maxhz_manual_pkg_toggle)}"
+                else "▸ ${stringResource(R.string.maxhz_manual_pkg_toggle)}",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = primaryColor,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { showManualInput = !showManualInput }
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+            )
+
+            AnimatedVisibility(visible = showManualInput) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    GlassOutlinedTextField(
+                        value = manualPkg,
+                        onValueChange = { manualPkg = it.trim() },
+                        placeholder = { Text(stringResource(R.string.maxhz_manual_pkg_hint), fontSize = 12.5.sp) },
+                        singleLine = true,
+                        isDark = isDark,
+                        primaryColor = primaryColor,
+                        modifier = Modifier.weight(1f)
+                    )
+                    GlassPillButton(
+                        text = stringResource(R.string.common_add),
+                        isDark = isDark,
+                        style = GlassButtonStyle.Prominent(primaryColor),
+                        enabled = MaxHzPrefs.isValidPackageName(manualPkg),
+                        onClick = {
+                            MaxHzPrefs.addGameAutoPerformancePackage(context, manualPkg)
+                            pkgSet = MaxHzPrefs.gameAutoPerformancePackages(context)
+                            manualPkg = ""
+                        }
+                    )
+                }
             }
 
             if (pkgSet.isEmpty()) {
@@ -1395,27 +1483,21 @@ private fun GameAutoConfigDialog(
                 )
             } else {
                 pkgSet.sorted().forEach { pkg ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = pkg,
-                            fontSize = 12.sp,
-                            color = MiuixTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        IconButton(
-                            onClick = {
-                                MaxHzPrefs.removeGameAutoPerformancePackage(context, pkg)
-                                pkgSet = MaxHzPrefs.gameAutoPerformancePackages(context)
+                    UnifiedAppRow(
+                        packageName = pkg,
+                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 6.dp),
+                        trailingContent = {
+                            IconButton(
+                                modifier = Modifier.size(34.dp),
+                                onClick = {
+                                    MaxHzPrefs.removeGameAutoPerformancePackage(context, pkg)
+                                    pkgSet = MaxHzPrefs.gameAutoPerformancePackages(context)
+                                }
+                            ) {
+                                Icon(Icons.Outlined.Delete, contentDescription = stringResource(R.string.common_remove))
                             }
-                        ) {
-                            Icon(Icons.Outlined.Delete, contentDescription = stringResource(R.string.common_remove))
                         }
-                    }
+                    )
                 }
             }
         }
@@ -1429,17 +1511,18 @@ private fun GameAutoConfigDialog(
     }
 
     if (showPicker) {
-        InstalledAppMultiPickerDialog(
-            context = context,
-            isDark = isDark,
-            primaryColor = primaryColor,
+        UnifiedAppPickerDialog(
             title = stringResource(R.string.maxhz_pick_games_title),
-            initialSelected = pkgSet,
-            onConfirm = { chosen ->
-                MaxHzPrefs.setGameAutoPerformancePackages(context, chosen)
-                pkgSet = MaxHzPrefs.gameAutoPerformancePackages(context)
-                showPicker = false
-            },
+            excludedPackages = pkgSet,
+            selectionMode = AppPickerSelectionMode.Multi(
+                onConfirm = { added ->
+                    if (added.isNotEmpty()) {
+                        MaxHzPrefs.setGameAutoPerformancePackages(context, pkgSet + added)
+                        pkgSet = MaxHzPrefs.gameAutoPerformancePackages(context)
+                    }
+                    showPicker = false
+                }
+            ),
             onDismiss = { showPicker = false }
         )
     }
@@ -1491,7 +1574,7 @@ private fun NightWakeupGuardDialog(
                     }
                 )
                 GlassPillButton(
-                    text = stringResource(R.string.maxhz_manage_list_btn),
+                    text = stringResource(R.string.maxhz_doze_wl_add_apps_btn),
                     isDark = isDark,
                     style = GlassButtonStyle.Regular,
                     onClick = { showPicker = true }
@@ -1514,30 +1597,24 @@ private fun NightWakeupGuardDialog(
                 Text(stringResource(R.string.maxhz_night_list_empty), fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
             } else {
                 guardPackages.forEach { pkg ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = pkg,
-                            fontSize = 12.sp,
-                            color = MiuixTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        IconButton(
-                            onClick = {
-                                MaxHzPrefs.removeNightWakeupGuardPackage(context, pkg)
-                                guardPackages = MaxHzPrefs.nightWakeupGuardPackages(context)
-                                scope.launch(Dispatchers.IO) {
-                                    runCatching { MaxHzController.restoreNightWakeupGuardPackage(pkg) }
+                    UnifiedAppRow(
+                        packageName = pkg,
+                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 6.dp),
+                        trailingContent = {
+                            IconButton(
+                                modifier = Modifier.size(34.dp),
+                                onClick = {
+                                    MaxHzPrefs.removeNightWakeupGuardPackage(context, pkg)
+                                    guardPackages = MaxHzPrefs.nightWakeupGuardPackages(context)
+                                    scope.launch(Dispatchers.IO) {
+                                        runCatching { MaxHzController.restoreNightWakeupGuardPackage(pkg) }
+                                    }
                                 }
+                            ) {
+                                Icon(Icons.Outlined.Delete, contentDescription = stringResource(R.string.common_remove))
                             }
-                        ) {
-                            Icon(Icons.Outlined.Delete, contentDescription = stringResource(R.string.common_remove))
                         }
-                    }
+                    )
                 }
             }
         }
@@ -1551,135 +1628,69 @@ private fun NightWakeupGuardDialog(
     }
 
     if (showPicker) {
-        InstalledAppMultiPickerDialog(
-            context = context,
-            isDark = isDark,
-            primaryColor = primaryColor,
+        UnifiedAppPickerDialog(
             title = stringResource(R.string.maxhz_pick_night_apps_title),
-            initialSelected = guardPackages.toSet(),
-            onConfirm = { chosen ->
-                MaxHzPrefs.setNightWakeupGuardPackages(context, chosen)
-                guardPackages = MaxHzPrefs.nightWakeupGuardPackages(context)
-                showPicker = false
-            },
+            excludedPackages = guardPackages.toSet(),
+            selectionMode = AppPickerSelectionMode.Multi(
+                onConfirm = { added ->
+                    if (added.isNotEmpty()) {
+                        MaxHzPrefs.setNightWakeupGuardPackages(context, guardPackages.toSet() + added)
+                        guardPackages = MaxHzPrefs.nightWakeupGuardPackages(context)
+                    }
+                    showPicker = false
+                }
+            ),
             onDismiss = { showPicker = false }
         )
     }
 }
 
-@Composable
-private fun AotAppPickerDialog(
-    context: Context,
-    isDark: Boolean,
-    primaryColor: Color,
-    onDismiss: () -> Unit
-) {
-    var mode by remember { mutableStateOf("speed-profile") }
-    var query by remember { mutableStateOf("") }
-    var showSystem by remember { mutableStateOf(false) }
-    var apps by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
-    var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
+private data class DozeWhitelistEntry(
+    val type: String,
+    val packageName: String,
+    val uid: Int?,
+    val isUserEditable: Boolean
+)
 
-    // 默认仅处理用户应用；勾选「显示系统应用」后才加载并解析系统包名称
-    LaunchedEffect(showSystem) {
-        apps = withContext(Dispatchers.IO) {
-            val pm = context.packageManager
-            InstalledPackages.all(context, 0)
-                .filter { pi ->
-                    showSystem || (((pi.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_SYSTEM) == 0)
-                }
-                .map { it.packageName to appLabel(pm, it) }
-                .sortedBy { it.second.lowercase() }
+/**
+ * 严格按 CSV 解析 `dumpsys deviceidle whitelist` 输出的 `类型,包名,UID`，
+ * 彻底剥离末尾 `,UID`，区分可编辑 `user` 项与只读 `system`/`system-excidle` 项。
+ */
+private fun parseDozeWhitelistEntries(raw: String?): List<DozeWhitelistEntry> {
+    if (raw.isNullOrBlank()) return emptyList()
+    val byPkg = LinkedHashMap<String, DozeWhitelistEntry>()
+    for (line in raw.lineSequence()) {
+        val trimmed = line.trim()
+        if (trimmed.isEmpty()) continue
+        val parts = trimmed.split(",")
+        val type: String
+        val pkg: String
+        val uid: Int?
+        if (parts.size >= 2) {
+            type = parts[0].trim().lowercase()
+            pkg = parts[1].trim()
+            uid = parts.getOrNull(2)?.trim()?.toIntOrNull()
+        } else {
+            type = "user"
+            pkg = parts[0].trim()
+            uid = null
         }
-    }
-
-    val filtered = remember(apps, query) {
-        val q = query.trim().lowercase()
-        if (q.isEmpty()) apps
-        else apps.filter { it.first.lowercase().contains(q) || it.second.lowercase().contains(q) }
-    }
-
-    CenteredAppDialog(
-        show = true,
-        title = stringResource(R.string.maxhz_aot_picker_title, selected.size),
-        onDismissRequest = onDismiss
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
-                selected = mode == "speed-profile",
-                onClick = { mode = "speed-profile" },
-                label = { Text(stringResource(R.string.maxhz_aot_mode_profile)) }
-            )
-            FilterChip(
-                selected = mode == "speed",
-                onClick = { mode = "speed" },
-                label = { Text(stringResource(R.string.maxhz_aot_mode_speed)) }
-            )
-        }
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = { Text(stringResource(R.string.maxhz_search_app_hint)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(stringResource(R.string.apps_show_system_title), fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurface)
-            Switch(checked = showSystem, onCheckedChange = { showSystem = it })
-        }
-        LazyColumn(modifier = Modifier.heightIn(max = 260.dp)) {
-            items(filtered, key = { it.first }) { (pkg, label) ->
-                val checked = pkg in selected
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            selected = if (checked) selected - pkg else selected + pkg
-                        }
-                        .padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Checkbox(checked = checked, onCheckedChange = null)
-                    Spacer(Modifier.width(8.dp))
-                    AppIcon(pkg)
-                    Spacer(Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(label, fontSize = 13.5.sp, color = MiuixTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(pkg, fontSize = 11.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            GlassPillButton(
-                text = stringResource(R.string.common_cancel),
-                isDark = isDark,
-                style = GlassButtonStyle.Regular,
-                modifier = Modifier.weight(1f),
-                onClick = onDismiss
-            )
-            GlassPillButton(
-                text = stringResource(R.string.maxhz_aot_start_btn),
-                isDark = isDark,
-                style = GlassButtonStyle.Prominent(primaryColor),
-                enabled = selected.isNotEmpty(),
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    val chosen = apps.filter { it.first in selected }
-                    AotCompileService.start(context, context.getString(R.string.maxhz_aot_picker_job), mode, chosen)
-                    Toast.makeText(context, context.getString(R.string.maxhz_aot_picker_started_toast, chosen.size), Toast.LENGTH_SHORT).show()
-                    onDismiss()
-                }
+        if (!MaxHzPrefs.isValidPackageName(pkg)) continue
+        val isUser = type == "user"
+        val existing = byPkg[pkg]
+        if (existing == null || (isUser && !existing.isUserEditable)) {
+            byPkg[pkg] = DozeWhitelistEntry(
+                type = type,
+                packageName = pkg,
+                uid = uid,
+                isUserEditable = isUser
             )
         }
     }
+    return byPkg.values.sortedWith(
+        compareByDescending<DozeWhitelistEntry> { it.isUserEditable }
+            .thenBy { it.packageName }
+    )
 }
 
 @Composable
@@ -1690,200 +1701,415 @@ private fun DozeWhitelistDialog(
     onDismiss: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val systemBadgeColor = if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B)
+
     var loading by remember { mutableStateOf(true) }
-    var whitelist by remember { mutableStateOf<List<String>>(emptyList()) }
+    var mutating by remember { mutableStateOf(false) }
+    var entries by remember { mutableStateOf<List<DozeWhitelistEntry>>(emptyList()) }
+    var query by remember { mutableStateOf("") }
+    var showSystemBuiltIn by remember { mutableStateOf(false) }
+    var batchRemoveMode by remember { mutableStateOf(false) }
+    var selectedForRemove by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showAddPicker by remember { mutableStateOf(false) }
+    var showManualInput by remember { mutableStateOf(false) }
     var pkgInput by remember { mutableStateOf("") }
+    var resolvedLabels by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
 
     fun reload() {
         scope.launch {
             loading = true
             val res = withContext(Dispatchers.IO) {
-                runCatching { MaxHzController.readDozeWhitelistPackages() }.getOrNull()
+                runCatching { MaxHzController.readDozeWhitelistRaw() }.getOrNull()
             }
-            whitelist = res?.out?.lineSequence()
-                ?.map { it.trim() }
-                ?.filter { it.contains('.') }
-                ?.distinct()
-                ?.sorted()
-                ?.toList()
-                .orEmpty()
+            val parsed = parseDozeWhitelistEntries(res?.out)
+            entries = parsed
+            val remainingUserPkgs = parsed.filter { it.isUserEditable }.map { it.packageName }.toSet()
+            selectedForRemove = selectedForRemove.intersect(remainingUserPkgs)
+            if (remainingUserPkgs.isEmpty()) {
+                batchRemoveMode = false
+            }
             loading = false
         }
     }
 
     LaunchedEffect(Unit) { reload() }
 
+    val userEntries = remember(entries) { entries.filter { it.isUserEditable } }
+    val systemEntries = remember(entries) { entries.filter { !it.isUserEditable } }
+
+    // 未展开系统内置开关时，绝不将 system / system-excidle 放入展示或搜索范围，避免解析系统包资源
+    val visiblePool = remember(userEntries, systemEntries, showSystemBuiltIn) {
+        if (showSystemBuiltIn) userEntries + systemEntries else userEntries
+    }
+
+    // 仅在输入搜索词时按需解析当前可见池内未缓存的应用名
+    LaunchedEffect(query, visiblePool) {
+        val q = query.trim()
+        if (q.isEmpty() || visiblePool.isEmpty()) return@LaunchedEffect
+        delay(120)
+        val pending = visiblePool.filter { e ->
+            AppIconCache.peekLabel(e.packageName) == null && resolvedLabels[e.packageName] == null
+        }
+        if (pending.isEmpty()) return@LaunchedEffect
+        val batch = LinkedHashMap<String, String>(16)
+        for (entry in pending) {
+            val loaded = AppIconCache.loadLabelAsync(context, entry.packageName)
+            batch[entry.packageName] = loaded
+            if (batch.size >= 16) {
+                resolvedLabels = resolvedLabels + batch
+                batch.clear()
+            }
+        }
+        if (batch.isNotEmpty()) {
+            resolvedLabels = resolvedLabels + batch
+        }
+    }
+
+    val filteredEntries = remember(visiblePool, query, resolvedLabels) {
+        val q = query.trim()
+        if (q.isEmpty()) {
+            visiblePool
+        } else {
+            visiblePool.filter { entry ->
+                val label = resolvedLabels[entry.packageName] ?: AppIconCache.peekLabel(entry.packageName)
+                entry.packageName.contains(q, ignoreCase = true) ||
+                    (label != null && label.contains(q, ignoreCase = true))
+            }
+        }
+    }
+
+    val filteredUserPkgs = remember(filteredEntries) {
+        filteredEntries.filter { it.isUserEditable }.map { it.packageName }
+    }
+
     CenteredAppDialog(
         show = true,
-        title = stringResource(R.string.maxhz_doze_wl_title, whitelist.size),
+        title = stringResource(R.string.maxhz_doze_wl_title, userEntries.size),
         onDismissRequest = onDismiss
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            OutlinedTextField(
-                value = pkgInput,
-                onValueChange = { pkgInput = it.trim() },
-                placeholder = { Text(stringResource(R.string.maxhz_doze_wl_hint)) },
-                singleLine = true,
-                modifier = Modifier.weight(1f)
-            )
             GlassPillButton(
-                text = stringResource(R.string.common_add),
+                text = stringResource(R.string.maxhz_doze_wl_add_apps_btn),
                 isDark = isDark,
                 style = GlassButtonStyle.Prominent(primaryColor),
-                enabled = MaxHzPrefs.isValidPackageName(pkgInput),
-                onClick = {
-                    val target = pkgInput
-                    pkgInput = ""
-                    scope.launch {
-                        withContext(Dispatchers.IO) {
-                            MaxHzController.setDozeWhitelistPackage(target, true)
-                        }
-                        reload()
-                    }
-                }
+                enabled = !mutating,
+                modifier = Modifier.weight(1f),
+                onClick = { showAddPicker = true }
             )
-        }
-        if (loading) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        } else {
-            LazyColumn(modifier = Modifier.heightIn(max = 240.dp)) {
-                items(whitelist, key = { it }) { pkg ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = pkg,
-                            fontSize = 12.sp,
-                            color = MiuixTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        IconButton(onClick = {
-                            scope.launch {
-                                withContext(Dispatchers.IO) {
-                                    MaxHzController.setDozeWhitelistPackage(pkg, false)
-                                }
-                                reload()
-                            }
-                        }) {
-                            Icon(Icons.Outlined.Delete, contentDescription = stringResource(R.string.common_remove))
-                        }
+            if (userEntries.isNotEmpty()) {
+                GlassPillButton(
+                    text = stringResource(
+                        if (batchRemoveMode) R.string.maxhz_doze_wl_batch_done
+                        else R.string.maxhz_doze_wl_batch_manage
+                    ),
+                    isDark = isDark,
+                    style = GlassButtonStyle.Regular,
+                    enabled = !mutating,
+                    onClick = {
+                        batchRemoveMode = !batchRemoveMode
+                        if (!batchRemoveMode) selectedForRemove = emptySet()
                     }
-                }
+                )
             }
         }
-        GlassPillButton(
-            text = stringResource(R.string.common_close),
-            isDark = isDark,
-            style = GlassButtonStyle.Regular,
-            modifier = Modifier.fillMaxWidth(),
-            onClick = onDismiss
-        )
-    }
-}
 
-@Composable
-internal fun InstalledAppMultiPickerDialog(
-    context: Context,
-    isDark: Boolean,
-    primaryColor: Color,
-    title: String,
-    initialSelected: Set<String>,
-    onConfirm: (Set<String>) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var query by remember { mutableStateOf("") }
-    var showSystem by remember { mutableStateOf(false) }
-    var apps by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
-    var selected by remember { mutableStateOf(initialSelected) }
-
-    LaunchedEffect(showSystem) {
-        apps = withContext(Dispatchers.IO) {
-            val pm = context.packageManager
-            InstalledPackages.all(context, 0)
-                .filter { pi ->
-                    showSystem ||
-                        (((pi.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_SYSTEM) == 0) ||
-                        pi.packageName in initialSelected
-                }
-                .map { it.packageName to appLabel(pm, it) }
-                .sortedWith(compareByDescending<Pair<String, String>> { it.first in initialSelected }.thenBy { it.second.lowercase() })
-        }
-    }
-
-    val filtered = remember(apps, query) {
-        val q = query.trim().lowercase()
-        if (q.isEmpty()) apps
-        else apps.filter { it.first.lowercase().contains(q) || it.second.lowercase().contains(q) }
-    }
-
-    CenteredAppDialog(
-        show = true,
-        title = "$title (${selected.size})",
-        onDismissRequest = onDismiss
-    ) {
-        OutlinedTextField(
+        GlassOutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text(stringResource(R.string.maxhz_search_app_hint)) },
-            singleLine = true,
+            placeholder = {
+                Text(
+                    text = stringResource(R.string.maxhz_doze_wl_search_hint),
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            leadingIcon = {
+                Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+            },
+            trailingIcon = if (query.isNotEmpty()) {
+                {
+                    IconButton(onClick = { query = "" }) {
+                        Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                }
+            } else {
+                null
+            },
+            isDark = isDark,
+            primaryColor = primaryColor,
             modifier = Modifier.fillMaxWidth()
         )
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(stringResource(R.string.apps_show_system_title), fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurface)
-            Switch(checked = showSystem, onCheckedChange = { showSystem = it })
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = stringResource(R.string.maxhz_doze_wl_show_system, systemEntries.size),
+                    fontSize = 12.5.sp,
+                    color = MiuixTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Switch(
+                checked = showSystemBuiltIn,
+                onCheckedChange = { showSystemBuiltIn = it }
+            )
         }
-        LazyColumn(modifier = Modifier.heightIn(max = 280.dp)) {
-            items(filtered, key = { it.first }) { (pkg, label) ->
-                val checked = pkg in selected
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            selected = if (checked) selected - pkg else selected + pkg
-                        }
-                        .padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Checkbox(checked = checked, onCheckedChange = null)
-                    Spacer(Modifier.width(8.dp))
-                    AppIcon(pkg)
-                    Spacer(Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(label, fontSize = 13.5.sp, color = MiuixTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(pkg, fontSize = 11.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (showManualInput) "▾ ${stringResource(R.string.maxhz_manual_pkg_toggle)}"
+                else "▸ ${stringResource(R.string.maxhz_manual_pkg_toggle)}",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = primaryColor,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { showManualInput = !showManualInput }
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+            )
+            if (batchRemoveMode) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = stringResource(R.string.picker_select_all_shown),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = primaryColor,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = filteredUserPkgs.isNotEmpty()) {
+                                selectedForRemove = selectedForRemove + filteredUserPkgs
+                            }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.picker_clear_selection),
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = selectedForRemove.isNotEmpty()) {
+                                selectedForRemove = emptySet()
+                            }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
                 }
             }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+
+        AnimatedVisibility(visible = showManualInput) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                GlassOutlinedTextField(
+                    value = pkgInput,
+                    onValueChange = { pkgInput = it.trim() },
+                    placeholder = { Text(stringResource(R.string.maxhz_doze_wl_hint), fontSize = 12.5.sp) },
+                    singleLine = true,
+                    isDark = isDark,
+                    primaryColor = primaryColor,
+                    modifier = Modifier.weight(1f)
+                )
+                GlassPillButton(
+                    text = stringResource(R.string.common_add),
+                    isDark = isDark,
+                    style = GlassButtonStyle.Prominent(primaryColor),
+                    enabled = !mutating && MaxHzPrefs.isValidPackageName(pkgInput),
+                    onClick = {
+                        val target = pkgInput
+                        pkgInput = ""
+                        scope.launch {
+                            mutating = true
+                            withContext(Dispatchers.IO) {
+                                MaxHzController.setDozeWhitelistPackage(target, true)
+                            }
+                            mutating = false
+                            reload()
+                        }
+                    }
+                )
+            }
+        }
+
+        if (loading || mutating) {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth(),
+                color = primaryColor,
+                trackColor = primaryColor.copy(alpha = 0.16f)
+            )
+        } else if (filteredEntries.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 20.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = stringResource(
+                        if (query.isNotBlank()) R.string.picker_empty_apps
+                        else R.string.maxhz_doze_wl_empty_user
+                    ),
+                    fontSize = 12.5.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .heightIn(max = 260.dp)
+            ) {
+                items(filteredEntries, key = { "${it.type}:${it.packageName}" }) { entry ->
+                    val checked = entry.packageName in selectedForRemove
+                    UnifiedAppRow(
+                        packageName = entry.packageName,
+                        label = resolvedLabels[entry.packageName],
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                        leadingContent = if (batchRemoveMode && entry.isUserEditable) {
+                            {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = null,
+                                    colors = CheckboxDefaults.colors(
+                                        checkedColor = primaryColor,
+                                        uncheckedColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    )
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        onClick = if (batchRemoveMode && entry.isUserEditable) {
+                            {
+                                selectedForRemove = if (checked) {
+                                    selectedForRemove - entry.packageName
+                                } else {
+                                    selectedForRemove + entry.packageName
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                        onLabelResolved = { loaded ->
+                            if (resolvedLabels[entry.packageName] != loaded) {
+                                resolvedLabels = resolvedLabels + (entry.packageName to loaded)
+                            }
+                        },
+                        trailingContent = {
+                            if (!entry.isUserEditable) {
+                                GlassAppBadge(
+                                    text = stringResource(R.string.common_system_badge),
+                                    color = systemBadgeColor,
+                                    isDark = isDark
+                                )
+                            } else if (!batchRemoveMode) {
+                                IconButton(
+                                    modifier = Modifier.size(34.dp),
+                                    enabled = !mutating,
+                                    onClick = {
+                                        scope.launch {
+                                            mutating = true
+                                            withContext(Dispatchers.IO) {
+                                                MaxHzController.setDozeWhitelistPackage(entry.packageName, false)
+                                            }
+                                            mutating = false
+                                            reload()
+                                        }
+                                    }
+                                ) {
+                                    Icon(Icons.Outlined.Delete, contentDescription = stringResource(R.string.common_remove))
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+        }
+
+        if (batchRemoveMode) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                GlassPillButton(
+                    text = stringResource(R.string.common_cancel),
+                    isDark = isDark,
+                    style = GlassButtonStyle.Regular,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        batchRemoveMode = false
+                        selectedForRemove = emptySet()
+                    }
+                )
+                GlassPillButton(
+                    text = stringResource(R.string.maxhz_doze_wl_remove_selected, selectedForRemove.size),
+                    isDark = isDark,
+                    style = GlassButtonStyle.Danger,
+                    enabled = !mutating && selectedForRemove.isNotEmpty(),
+                    modifier = Modifier.weight(1.3f),
+                    onClick = {
+                        val targets = selectedForRemove.toList()
+                        scope.launch {
+                            mutating = true
+                            withContext(Dispatchers.IO) {
+                                MaxHzController.setDozeWhitelistPackages(targets, false)
+                            }
+                            mutating = false
+                            selectedForRemove = emptySet()
+                            batchRemoveMode = false
+                            reload()
+                        }
+                    }
+                )
+            }
+        } else {
             GlassPillButton(
-                text = stringResource(R.string.common_cancel),
+                text = stringResource(R.string.common_close),
                 isDark = isDark,
                 style = GlassButtonStyle.Regular,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.fillMaxWidth(),
                 onClick = onDismiss
             )
-            GlassPillButton(
-                text = stringResource(R.string.common_ok),
-                isDark = isDark,
-                style = GlassButtonStyle.Prominent(primaryColor),
-                modifier = Modifier.weight(1f),
-                onClick = { onConfirm(selected) }
-            )
         }
+    }
+
+    if (showAddPicker) {
+        UnifiedAppPickerDialog(
+            title = stringResource(R.string.maxhz_doze_wl_pick_title),
+            excludedPackages = entries.map { it.packageName }.toSet(),
+            selectionMode = AppPickerSelectionMode.Multi(
+                onConfirm = { chosen ->
+                    showAddPicker = false
+                    if (chosen.isEmpty()) return@Multi
+                    scope.launch {
+                        mutating = true
+                        withContext(Dispatchers.IO) {
+                            MaxHzController.setDozeWhitelistPackages(chosen, true)
+                        }
+                        mutating = false
+                        reload()
+                    }
+                }
+            ),
+            onDismiss = { showAddPicker = false }
+        )
     }
 }

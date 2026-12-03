@@ -55,6 +55,7 @@ import moe.shizuku.manager.maxhz.AdbActionRow
 import moe.shizuku.manager.maxhz.CenteredAppDialog
 import moe.shizuku.manager.maxhz.GlassButtonStyle
 import moe.shizuku.manager.maxhz.GlassCard
+import moe.shizuku.manager.maxhz.GlassOutlinedTextField
 import moe.shizuku.manager.maxhz.GlassPillButton
 import moe.shizuku.manager.maxhz.GroupHeaderWithToggle
 import moe.shizuku.manager.maxhz.SectionHeader
@@ -1036,7 +1037,7 @@ fun SettingsScreen(
             title = stringResource(R.string.settings_accent_custom_title),
             onDismissRequest = { customAccentDialog = false }
         ) {
-            OutlinedTextField(
+            GlassOutlinedTextField(
                 value = customAccentDraft,
                 onValueChange = { input ->
                     val digits = input.filter { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }.take(6)
@@ -1045,6 +1046,8 @@ fun SettingsScreen(
                 singleLine = true,
                 isError = customAccentDraft.isNotEmpty() && normalized == null,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                isDark = effectiveDark,
+                primaryColor = primaryColor,
                 modifier = Modifier.fillMaxWidth()
             )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1096,11 +1099,13 @@ fun SettingsScreen(
             title = stringResource(R.string.settings_tcp_port),
             onDismissRequest = { tcpPortDialog = false }
         ) {
-            OutlinedTextField(
+            GlassOutlinedTextField(
                 value = draft,
                 onValueChange = { s -> draft = s.filter { it.isDigit() }.take(5) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                isDark = effectiveDark,
+                primaryColor = primaryColor,
                 modifier = Modifier.fillMaxWidth()
             )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

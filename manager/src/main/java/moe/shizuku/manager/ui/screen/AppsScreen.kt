@@ -10,13 +10,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -29,8 +26,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -55,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import moe.shizuku.manager.Manifest
@@ -64,15 +60,17 @@ import moe.shizuku.manager.authorization.GrantAuthenticator
 import moe.shizuku.manager.maxhz.CenteredAppDialog
 import moe.shizuku.manager.maxhz.GlassButtonStyle
 import moe.shizuku.manager.maxhz.GlassCard
+import moe.shizuku.manager.maxhz.GlassOutlinedTextField
 import moe.shizuku.manager.maxhz.GlassPillButton
 import moe.shizuku.manager.maxhz.SectionHeader
 import moe.shizuku.manager.maxhz.SwitchItemRow
 import moe.shizuku.manager.receiver.ShizukuReceiverStarter
-import moe.shizuku.manager.ui.component.AppIcon
-import moe.shizuku.manager.ui.component.appLabel
+import moe.shizuku.manager.ui.component.GlassAppBadge
+import moe.shizuku.manager.ui.component.UnifiedAppRow
 import moe.shizuku.manager.ui.component.rowKey
 import moe.shizuku.manager.ui.theme.LocalAmoledTheme
 import moe.shizuku.manager.ui.theme.LocalIsDarkTheme
+import moe.shizuku.manager.utils.AppIconCache
 import moe.shizuku.manager.utils.ShizukuStateMachine
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -87,8 +85,9 @@ private enum class AppAuthTab {
 private data class AppAuthItem(
     val packageInfo: PackageInfo,
     val key: String,
-    val label: String,
-    val isGranted: Boolean
+    val cachedLabel: String?,
+    val isGranted: Boolean,
+    val isSystem: Boolean
 )
 
 private fun isShizukuClientCandidate(pi: PackageInfo, isGranted: Boolean): Boolean {
@@ -106,14 +105,15 @@ fun AppsScreen(
 ) {
     val context = LocalContext.current
     val activity = context as? FragmentActivity
-    val pm = context.packageManager
     val scope = rememberCoroutineScope()
     val isDark = LocalIsDarkTheme.current
     val isAmoled = LocalAmoledTheme.current
     val effectiveDark = isDark || isAmoled
     val primaryColor = MaterialTheme.colorScheme.primary
+    val systemBadgeColor = if (effectiveDark) Color(0xFF94A3B8) else Color(0xFF64748B)
 
     var visibleItems by remember { mutableStateOf<List<AppAuthItem>>(emptyList()) }
+    var resolvedLabels by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var totalGrantedCount by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf("") }
     var selectedTab by remember { mutableStateOf(AppAuthTab.ALL) }
@@ -161,7 +161,7 @@ fun AppsScreen(
                 }
             }
 
-            // 先过滤系统应用，仅对即将展示的包调用 loadLabel，杜绝无关 APK 资源映射
+            // 先过滤系统应用，且不批量调用 loadLabel(pm)，仅由 LazyColumn 可见项异步懒加载
             val filtered = if (showSystemApps) {
                 candidates
             } else {
@@ -173,15 +173,17 @@ fun AppsScreen(
 
             val items = filtered.map { pi ->
                 val key = pi.rowKey()
+                val isSystem = ((pi.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_SYSTEM) != 0
                 AppAuthItem(
                     packageInfo = pi,
                     key = key,
-                    label = appLabel(pm, pi),
-                    isGranted = key in grantedKeys
+                    cachedLabel = AppIconCache.peekLabel(pi),
+                    isGranted = key in grantedKeys,
+                    isSystem = isSystem
                 )
             }.sortedWith(
                 compareByDescending<AppAuthItem> { it.isGranted }
-                    .thenBy { it.label.lowercase() }
+                    .thenBy { (it.cachedLabel ?: it.packageInfo.packageName).lowercase() }
             )
 
             items to grantedKeys.size
@@ -189,6 +191,33 @@ fun AppsScreen(
         visibleItems = resolvedItems
         totalGrantedCount = grantedTotal
         loading = false
+    }
+
+    // 仅在输入搜索关键字时按需渐进解析未缓存候选的应用名称
+    LaunchedEffect(query, visibleItems) {
+        val q = query.trim()
+        if (q.isEmpty() || visibleItems.isEmpty()) return@LaunchedEffect
+        delay(120)
+        val pending = visibleItems.filter { item ->
+            item.cachedLabel == null && resolvedLabels[item.key] == null
+        }
+        if (pending.isEmpty()) return@LaunchedEffect
+        val batch = LinkedHashMap<String, String>(16)
+        for (item in pending) {
+            val loaded = AppIconCache.loadLabelAsync(
+                context = context.applicationContext,
+                packageName = item.packageInfo.packageName,
+                pi = item.packageInfo
+            )
+            batch[item.key] = loaded
+            if (batch.size >= 16) {
+                resolvedLabels = resolvedLabels + batch
+                batch.clear()
+            }
+        }
+        if (batch.isNotEmpty()) {
+            resolvedLabels = resolvedLabels + batch
+        }
     }
 
     LaunchedEffect(totalGrantedCount) {
@@ -201,7 +230,7 @@ fun AppsScreen(
     }
     val ungrantedCount = (allCount - grantedCount).coerceAtLeast(0)
 
-    val shown = remember(visibleItems, selectedTab, query) {
+    val shown = remember(visibleItems, selectedTab, query, resolvedLabels) {
         val q = query.trim()
         val byTab = when (selectedTab) {
             AppAuthTab.ALL -> visibleItems
@@ -212,8 +241,9 @@ fun AppsScreen(
             byTab
         } else {
             byTab.filter { item ->
-                item.label.contains(q, ignoreCase = true) ||
-                    item.packageInfo.packageName.contains(q, ignoreCase = true)
+                val label = resolvedLabels[item.key] ?: item.cachedLabel
+                item.packageInfo.packageName.contains(q, ignoreCase = true) ||
+                    (label != null && label.contains(q, ignoreCase = true))
             }
         }
     }
@@ -323,13 +353,12 @@ fun AppsScreen(
                             .padding(horizontal = 12.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        // 搜索框 + 刷新按钮
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            OutlinedTextField(
+                            GlassOutlinedTextField(
                                 value = query,
                                 onValueChange = { query = it },
                                 modifier = Modifier.weight(1f),
@@ -348,8 +377,8 @@ fun AppsScreen(
                                         modifier = Modifier.size(18.dp)
                                     )
                                 },
-                                trailingIcon = {
-                                    if (query.isNotEmpty()) {
+                                trailingIcon = if (query.isNotEmpty()) {
+                                    {
                                         IconButton(onClick = { query = "" }) {
                                             Icon(
                                                 Icons.Filled.Close,
@@ -358,13 +387,11 @@ fun AppsScreen(
                                             )
                                         }
                                     }
+                                } else {
+                                    null
                                 },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    unfocusedBorderColor = if (effectiveDark) Color(0x33FFFFFF) else Color(0x220F172A),
-                                    focusedBorderColor = primaryColor
-                                )
+                                isDark = effectiveDark,
+                                primaryColor = primaryColor
                             )
                             IconButton(
                                 onClick = { refreshKey++ },
@@ -381,7 +408,6 @@ fun AppsScreen(
                             }
                         }
 
-                        // 3 档基础切换：全部 / 已授权 / 未授权
                         val tabItems = listOf(
                             Triple(AppAuthTab.ALL, stringResource(R.string.apps_tab_all), allCount),
                             Triple(AppAuthTab.GRANTED, stringResource(R.string.apps_tab_granted), grantedCount),
@@ -500,45 +526,37 @@ fun AppsScreen(
                 ) { item ->
                     val pi = item.packageInfo
                     val isGranted = item.isGranted
-                    val label = item.label
+                    val label = resolvedLabels[item.key] ?: item.cachedLabel
                     GlassCard(
                         isDark = effectiveDark,
                         isBlackNightTheme = isAmoled,
                         cornerRadius = 18.dp,
                         onClick = { toggleGrant(pi, !isGranted) }
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            AppIcon(pi)
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = label,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MiuixTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = pi.packageName,
-                                    fontSize = 11.5.sp,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                        UnifiedAppRow(
+                            packageName = pi.packageName,
+                            label = label,
+                            packageInfo = pi,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
+                            onLabelResolved = { loaded ->
+                                if (resolvedLabels[item.key] != loaded) {
+                                    resolvedLabels = resolvedLabels + (item.key to loaded)
+                                }
+                            },
+                            trailingContent = {
+                                if (showSystemApps && item.isSystem) {
+                                    GlassAppBadge(
+                                        text = stringResource(R.string.common_system_badge),
+                                        color = systemBadgeColor,
+                                        isDark = effectiveDark
+                                    )
+                                }
+                                Switch(
+                                    checked = isGranted,
+                                    onCheckedChange = { toggleGrant(pi, it) }
                                 )
                             }
-                            Spacer(Modifier.width(10.dp))
-                            Switch(
-                                checked = isGranted,
-                                onCheckedChange = { toggleGrant(pi, it) }
-                            )
-                        }
+                        )
                     }
                 }
             }

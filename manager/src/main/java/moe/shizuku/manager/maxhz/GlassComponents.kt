@@ -1,7 +1,11 @@
 package moe.shizuku.manager.maxhz
 
 import android.os.Build
+import android.view.Window
 import android.view.WindowManager
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -638,6 +642,243 @@ fun StatusTile(
 }
 
 @Composable
+fun GlassDivider(
+    modifier: Modifier = Modifier,
+    isDark: Boolean = LocalIsDarkTheme.current || LocalAmoledTheme.current
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(1.dp)
+            .background(if (isDark) TitaniumDark.Hairline else Color(0x18000000))
+    )
+}
+
+@Composable
+fun GlassFilterChip(
+    selected: Boolean,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    isDark: Boolean = LocalIsDarkTheme.current || LocalAmoledTheme.current,
+    primaryColor: Color = MaterialTheme.colorScheme.primary
+) {
+    val haptic = LocalHapticFeedback.current
+    val chipShape = RoundedCornerShape(12.dp)
+    val bgColor = if (selected) {
+        primaryColor.copy(alpha = if (isDark) 0.24f else 0.14f)
+    } else {
+        if (isDark) Color(0x1EFFFFFF) else Color(0x73FFFFFF)
+    }
+    val borderColor = if (selected) {
+        primaryColor.copy(alpha = if (isDark) 0.52f else 0.34f)
+    } else {
+        if (isDark) TitaniumDark.Hairline else GlassLight.Hairline
+    }
+    val textColor = if (selected) primaryColor else MiuixTheme.colorScheme.onSurface
+
+    Box(
+        modifier = modifier
+            .clip(chipShape)
+            .background(bgColor)
+            .border(1.dp, borderColor, chipShape)
+            .clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = textColor,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+fun GlassOutlinedTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    label: (@Composable () -> Unit)? = null,
+    placeholder: (@Composable () -> Unit)? = null,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+    supportingText: (@Composable () -> Unit)? = null,
+    isError: Boolean = false,
+    singleLine: Boolean = true,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    isDark: Boolean = LocalIsDarkTheme.current || LocalAmoledTheme.current,
+    primaryColor: Color = MaterialTheme.colorScheme.primary
+) {
+    val containerColor = if (isDark) Color(0x14FFFFFF) else Color(0x66FFFFFF)
+    val unfocusedBorder = if (isDark) TitaniumDark.Hairline else Color(0x260F172A)
+    val textColor = if (isDark) Color(0xFFF1F5F9) else Color(0xFF0F172A)
+    val hintColor = if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B)
+
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier,
+        label = label,
+        placeholder = placeholder,
+        leadingIcon = leadingIcon,
+        trailingIcon = trailingIcon,
+        supportingText = supportingText,
+        isError = isError,
+        singleLine = singleLine,
+        keyboardOptions = keyboardOptions,
+        shape = RoundedCornerShape(14.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = textColor,
+            unfocusedTextColor = textColor,
+            focusedContainerColor = containerColor,
+            unfocusedContainerColor = containerColor,
+            errorContainerColor = containerColor,
+            focusedBorderColor = primaryColor,
+            unfocusedBorderColor = unfocusedBorder,
+            focusedLabelColor = primaryColor,
+            unfocusedLabelColor = hintColor,
+            focusedPlaceholderColor = hintColor,
+            unfocusedPlaceholderColor = hintColor,
+            focusedLeadingIconColor = primaryColor,
+            unfocusedLeadingIconColor = hintColor,
+            focusedTrailingIconColor = hintColor,
+            unfocusedTrailingIconColor = hintColor,
+            cursorColor = primaryColor
+        )
+    )
+}
+
+@Composable
+fun GlassDialogSurface(
+    title: String? = null,
+    summary: String? = null,
+    onDismissRequest: () -> Unit,
+    window: Window? = (LocalView.current.parent as? DialogWindowProvider)?.window,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val isDark = LocalIsDarkTheme.current
+    val isBlackNight = LocalAmoledTheme.current
+    val effectiveDark = isDark || isBlackNight
+    val density = LocalDensity.current
+    val blurBehindPx = remember(density) { with(density) { GlassRadii.OverlayBlur.roundToPx() } }
+
+    val dialogBgColor = when {
+        isBlackNight -> TitaniumBlack.DialogBg
+        effectiveDark -> TitaniumDark.DialogBg
+        else -> GlassLight.DialogBg
+    }
+    val dialogStrokeColor = if (effectiveDark) TitaniumDark.Edge else GlassLight.DialogHairline
+    val sheenAlpha = if (effectiveDark) 0.06f else 0.14f
+    val dialogShape = RoundedCornerShape(GlassRadii.GlassDialog)
+
+    SideEffect {
+        window?.let { win ->
+            win.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            win.setDimAmount(GLASS_DIALOG_SCRIM_ALPHA)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                win.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                win.attributes = win.attributes.apply {
+                    blurBehindRadius = blurBehindPx
+                }
+            }
+        }
+    }
+
+    val maxDialogHeightDp = (LocalConfiguration.current.screenHeightDp * 0.76f).coerceAtLeast(300f).dp
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding()
+            .padding(horizontal = 20.dp, vertical = 24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            modifier = Modifier
+                .widthIn(max = 500.dp)
+                .fillMaxWidth()
+                .wrapContentHeight()
+                .heightIn(max = maxDialogHeightDp)
+                .clip(dialogShape)
+                .shadow(
+                    elevation = 24.dp,
+                    shape = dialogShape,
+                    ambientColor = Color.Black.copy(alpha = if (effectiveDark) 0.55f else 0.18f),
+                    spotColor = Color.Black.copy(alpha = if (effectiveDark) 0.55f else 0.18f)
+                ),
+            shape = dialogShape,
+            color = dialogBgColor,
+            border = BorderStroke(1.dp, dialogStrokeColor)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.White.copy(alpha = sheenAlpha),
+                            0.45f to Color.Transparent
+                        )
+                    )
+                    .padding(horizontal = 20.dp, vertical = 18.dp)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (title != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = title,
+                                fontSize = 17.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (effectiveDark) Color(0xFFF1F5F9) else Color(0xFF0F172A),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(if (effectiveDark) Color(0x26FFFFFF) else Color(0x14000000))
+                                    .border(0.8.dp, if (effectiveDark) TitaniumDark.Hairline else GlassLight.Hairline, CircleShape)
+                                    .clickable { onDismissRequest() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "✕",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (effectiveDark) Color(0xFFCBD5E1) else Color(0xFF475569)
+                                )
+                            }
+                        }
+                        GlassDivider(isDark = effectiveDark)
+                    }
+                    if (summary != null) {
+                        Text(
+                            text = summary,
+                            fontSize = 12.5.sp,
+                            color = if (effectiveDark) Color(0xFF94A3B8) else Color(0xFF64748B),
+                            lineHeight = 17.sp,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    content()
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun CenteredAppDialog(
     show: Boolean,
     title: String? = null,
@@ -647,20 +888,6 @@ fun CenteredAppDialog(
 ) {
     if (!show) return
 
-    val isDark = LocalIsDarkTheme.current
-    val isBlackNight = LocalAmoledTheme.current
-    val density = LocalDensity.current
-    val blurBehindPx = remember(density) { with(density) { GlassRadii.OverlayBlur.roundToPx() } }
-
-    val dialogBgColor = when {
-        isBlackNight -> TitaniumBlack.DialogBg
-        isDark -> TitaniumDark.DialogBg
-        else -> GlassLight.DialogBg
-    }
-    val dialogStrokeColor = if (isDark) TitaniumDark.Edge else GlassLight.DialogHairline
-    val sheenAlpha = if (isDark) 0.06f else 0.14f
-    val dialogShape = RoundedCornerShape(if (isDark) GlassRadii.Dialog else GlassRadii.GlassDialog)
-
     Dialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(
@@ -668,110 +895,11 @@ fun CenteredAppDialog(
             decorFitsSystemWindows = false
         )
     ) {
-        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
-        SideEffect {
-            dialogWindow?.let { win ->
-                win.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                win.setDimAmount(GLASS_DIALOG_SCRIM_ALPHA)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    win.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                    win.attributes = win.attributes.apply {
-                        blurBehindRadius = blurBehindPx
-                    }
-                }
-            }
-        }
-
-        val maxDialogHeightDp = (LocalConfiguration.current.screenHeightDp * 0.72f).coerceAtLeast(280f).dp
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .imePadding()
-                .padding(horizontal = 20.dp, vertical = 24.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Surface(
-                modifier = Modifier
-                    .widthIn(max = 500.dp)
-                    .fillMaxWidth()
-                    .wrapContentHeight()
-                    .heightIn(max = maxDialogHeightDp)
-                    .clip(dialogShape)
-                    .shadow(
-                        elevation = 24.dp,
-                        shape = dialogShape,
-                        ambientColor = Color.Black.copy(alpha = if (isDark) 0.55f else 0.18f),
-                        spotColor = Color.Black.copy(alpha = if (isDark) 0.55f else 0.18f)
-                    ),
-                shape = dialogShape,
-                color = dialogBgColor,
-                border = BorderStroke(1.dp, dialogStrokeColor)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color.White.copy(alpha = sheenAlpha),
-                                0.45f to Color.Transparent
-                            )
-                        )
-                        .padding(horizontal = 20.dp, vertical = 18.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        if (title != null) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = title,
-                                    fontSize = 17.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isDark) Color(0xFFF1F5F9) else Color(0xFF0F172A),
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(CircleShape)
-                                        .background(if (isDark) Color(0x26FFFFFF) else Color(0x14000000))
-                                        .border(0.8.dp, if (isDark) TitaniumDark.Hairline else GlassLight.Hairline, CircleShape)
-                                        .clickable { onDismissRequest() },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "✕",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isDark) Color(0xFFCBD5E1) else Color(0xFF475569)
-                                    )
-                                }
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(1.dp)
-                                    .background(if (isDark) TitaniumDark.Hairline else Color(0x18000000))
-                            )
-                        }
-                        if (summary != null) {
-                            Text(
-                                text = summary,
-                                fontSize = 12.5.sp,
-                                color = if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B),
-                                lineHeight = 17.sp,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                        content()
-                    }
-                }
-            }
-        }
+        GlassDialogSurface(
+            title = title,
+            summary = summary,
+            onDismissRequest = onDismissRequest,
+            content = content
+        )
     }
 }

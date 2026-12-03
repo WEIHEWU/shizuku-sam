@@ -265,17 +265,27 @@ object MaxHzPrefs {
     }
 
     fun saveAppRefreshRule(context: Context, rule: AppRefreshRule) {
-        val normalized = rule.copy(
-            packageName = rule.packageName.trim(),
-            maxHz = rule.maxHz.coerceIn(MIN_REFRESH_HZ, MAX_REFRESH_HZ),
-            minHz = rule.minHz.coerceIn(1, rule.maxHz.coerceIn(MIN_REFRESH_HZ, MAX_REFRESH_HZ))
-        )
-        if (normalized.packageName.isBlank()) return
-        val rules = appRefreshRules(context)
-            .filterNot { it.packageName == normalized.packageName }
-            .plus(normalized)
+        saveAppRefreshRules(context, listOf(rule))
+    }
+
+    fun saveAppRefreshRules(context: Context, newRules: Collection<AppRefreshRule>) {
+        val normalizedList = newRules.mapNotNull { rule ->
+            val pkg = rule.packageName.trim()
+            if (pkg.isBlank()) return@mapNotNull null
+            val clampedMax = rule.maxHz.coerceIn(MIN_REFRESH_HZ, MAX_REFRESH_HZ)
+            rule.copy(
+                packageName = pkg,
+                maxHz = clampedMax,
+                minHz = rule.minHz.coerceIn(1, clampedMax)
+            )
+        }
+        if (normalizedList.isEmpty()) return
+        val replacing = normalizedList.map { it.packageName }.toSet()
+        val merged = appRefreshRules(context)
+            .filterNot { it.packageName in replacing }
+            .plus(normalizedList)
             .sortedBy { it.packageName }
-        prefs(context).edit().putString(KEY_APP_REFRESH_RULES, encodeAppRefreshRules(rules)).commit()
+        prefs(context).edit().putString(KEY_APP_REFRESH_RULES, encodeAppRefreshRules(merged)).commit()
     }
 
     fun removeAppRefreshRule(context: Context, packageName: String) {

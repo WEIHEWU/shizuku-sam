@@ -1767,4 +1767,22 @@
     <string name="maxhz_a11y_find_in_installed">请在「已安装的应用程序」中找到 %1$s 并开启无障碍服务</string>
     <string name="maxhz_a11y_restricted_menu_toast">请点击右上角 ⋮ 菜单选择「允许受限设置」</string>
     <string name="maxhz_a11y_app_details_error_toast">无法打开应用详情设置</string>
+    <string name="common_system_badge">系统</string>
+    <string name="picker_select_all_shown">全选当前</string>
+    <string name="picker_clear_selection">清空</string>
+    <string name="picker_confirm_count">确认（已选 %1$d 项）</string>
+    <string name="picker_empty_apps">未找到匹配的应用</string>
+    <string name="maxhz_pick_rule_apps_title">选择要添加规则的应用</string>
+    <string name="maxhz_batch_rule_editor_title">批量配置规则（%1$d 个应用）</string>
+    <string name="maxhz_rules_batch_saved_toast">已批量保存 %1$d 个应用的刷新率规则</string>
+    <string name="maxhz_aot_start_count_btn">开始编译（已选 %1$d 项）</string>
+    <string name="maxhz_doze_wl_add_apps_btn">+ 添加应用</string>
+    <string name="maxhz_doze_wl_pick_title">添加应用至 Doze 白名单</string>
+    <string name="maxhz_doze_wl_show_system">显示系统内置 (%1$d)</string>
+    <string name="maxhz_doze_wl_batch_manage">批量移除</string>
+    <string name="maxhz_doze_wl_batch_done">完成管理</string>
+    <string name="maxhz_doze_wl_remove_selected">移除已选 (%1$d)</string>
+    <string name="maxhz_doze_wl_empty_user">暂无用户白名单应用</string>
+    <string name="maxhz_doze_wl_search_hint">搜索白名单应用名或包名</string>
+    <string name="maxhz_manual_pkg_toggle">手动输入包名</string>
 </resources>

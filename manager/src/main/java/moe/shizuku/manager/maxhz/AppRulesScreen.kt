@@ -1,12 +1,9 @@
 package moe.shizuku.manager.maxhz
 
-import android.content.Context
 import android.content.Intent
-import android.content.pm.ApplicationInfo
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,25 +11,19 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -50,7 +41,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -61,14 +51,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import moe.shizuku.manager.R
-import moe.shizuku.manager.manage.InstalledPackages
-import moe.shizuku.manager.ui.component.AppIcon
-import moe.shizuku.manager.ui.component.appLabel
+import moe.shizuku.manager.ui.component.AppPickerSelectionMode
+import moe.shizuku.manager.ui.component.GlassAppBadge
+import moe.shizuku.manager.ui.component.UnifiedAppPickerDialog
+import moe.shizuku.manager.ui.component.UnifiedAppRow
 import moe.shizuku.manager.ui.theme.LocalAmoledTheme
 import moe.shizuku.manager.ui.theme.LocalIsDarkTheme
 import moe.shizuku.manager.utils.AccessibilityHelper
 import moe.shizuku.manager.utils.AppIconCache
-import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -103,7 +93,6 @@ fun AppRulesScreen(bottomPadding: Dp) {
     var accessibilityAlive by remember { mutableStateOf(AccessibilityHelper.isInstantSwitchAlive()) }
     var accessibilityEnabled by remember { mutableStateOf(AccessibilityHelper.isInstantSwitchEnabled(context)) }
     var rules by remember { mutableStateOf(MaxHzPrefs.appRefreshRules(context)) }
-    var appLabels by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
 
     var headerExpanded by remember { mutableStateOf(false) }
     var presetsExpanded by remember { mutableStateOf(false) }
@@ -111,7 +100,7 @@ fun AppRulesScreen(bottomPadding: Dp) {
     var guideExpanded by remember { mutableStateOf(false) }
 
     var showAppPicker by remember { mutableStateOf(false) }
-    var editingRule by remember { mutableStateOf<MaxHzPrefs.AppRefreshRule?>(null) }
+    var editingPackages by remember { mutableStateOf<List<String>?>(null) }
     var showClearConfirm by remember { mutableStateOf(false) }
 
     fun refreshState() {
@@ -122,18 +111,6 @@ fun AppRulesScreen(bottomPadding: Dp) {
 
     LaunchedEffect(Unit) {
         refreshState()
-    }
-
-    // 仅按需解析当前已保存规则涉及的包名（通常 0~10 个），严禁全机扫描 500+ 系统 APK
-    LaunchedEffect(rules) {
-        val rulePkgs = rules.map { it.packageName }.distinct()
-        if (rulePkgs.isEmpty()) {
-            appLabels = emptyMap()
-            return@LaunchedEffect
-        }
-        appLabels = withContext(Dispatchers.IO) {
-            rulePkgs.associateWith { pkg -> AppIconCache.resolveLabel(context, pkg) }
-        }
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -325,7 +302,7 @@ fun AppRulesScreen(bottomPadding: Dp) {
             }
         }
 
-        // 3. 分应用刷新率规则列表
+        // 3. 分应用刷新率规则列表（统一使用 UnifiedAppRow）
         item(key = "app-rules-list") {
             Column {
                 GroupHeaderWithToggle(
@@ -384,28 +361,20 @@ fun AppRulesScreen(bottomPadding: Dp) {
                         }
                     } else {
                         rules.forEach { rule ->
-                            val label = appLabels[rule.packageName] ?: rule.packageName
-                            val badge = if (rule.adaptive) "${rule.minHz}~${rule.maxHz}Hz" else stringResource(R.string.maxhz_fixed_hz_badge, rule.maxHz)
-                            BasicComponent(
-                                title = label,
-                                summary = if (rulesExpanded) rule.packageName else null,
-                                insideMargin = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                                onClick = { editingRule = rule },
-                                startAction = {
-                                    Box(modifier = Modifier.padding(end = 12.dp)) {
-                                        AppIcon(rule.packageName)
-                                    }
-                                },
-                                endActions = {
-                                    Text(
+                            val badge = if (rule.adaptive) {
+                                "${rule.minHz}~${rule.maxHz}Hz"
+                            } else {
+                                stringResource(R.string.maxhz_fixed_hz_badge, rule.maxHz)
+                            }
+                            UnifiedAppRow(
+                                packageName = rule.packageName,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                onClick = { editingPackages = listOf(rule.packageName) },
+                                trailingContent = {
+                                    GlassAppBadge(
                                         text = badge,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
                                         color = primaryColor,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(7.dp))
-                                            .background(primaryColor.copy(alpha = if (effectiveDark) 0.18f else 0.12f))
-                                            .padding(horizontal = 7.dp, vertical = 3.dp)
+                                        isDark = effectiveDark
                                     )
                                     IconButton(
                                         modifier = Modifier.size(34.dp),
@@ -415,7 +384,10 @@ fun AppRulesScreen(bottomPadding: Dp) {
                                             MaxHzService.sync(context)
                                         }
                                     ) {
-                                        Icon(Icons.Outlined.Delete, contentDescription = stringResource(R.string.maxhz_delete_rule_cd))
+                                        Icon(
+                                            Icons.Outlined.Delete,
+                                            contentDescription = stringResource(R.string.maxhz_delete_rule_cd)
+                                        )
                                     }
                                 }
                             )
@@ -499,36 +471,57 @@ fun AppRulesScreen(bottomPadding: Dp) {
     }
 
     if (showAppPicker) {
-        SingleAppPickerDialog(
-            context = context,
-            isDark = effectiveDark,
-            onPick = { pkg ->
-                showAppPicker = false
-                editingRule = MaxHzPrefs.appRefreshRuleFor(context, pkg)
-                    ?: MaxHzPrefs.AppRefreshRule(pkg, adaptive = true, maxHz = 120, minHz = 10)
-            },
+        UnifiedAppPickerDialog(
+            title = stringResource(R.string.maxhz_pick_rule_apps_title),
+            excludedPackages = rules.map { it.packageName }.toSet(),
+            selectionMode = AppPickerSelectionMode.Multi(
+                onConfirm = { chosen ->
+                    showAppPicker = false
+                    if (chosen.isNotEmpty()) {
+                        editingPackages = chosen.sorted()
+                    }
+                }
+            ),
             onDismiss = { showAppPicker = false }
         )
     }
 
-    editingRule?.let { current ->
+    editingPackages?.let { targets ->
+        val firstPkg = targets.firstOrNull() ?: return@let
+        val initialRule = if (targets.size == 1) {
+            MaxHzPrefs.appRefreshRuleFor(context, firstPkg)
+                ?: MaxHzPrefs.AppRefreshRule(firstPkg, adaptive = true, maxHz = 120, minHz = 10)
+        } else {
+            MaxHzPrefs.AppRefreshRule(firstPkg, adaptive = true, maxHz = 120, minHz = 10)
+        }
         AppRefreshRuleEditorDialog(
-            rule = current,
-            appName = appLabels[current.packageName] ?: current.packageName,
+            targetPackages = targets,
+            initialRule = initialRule,
             isDark = effectiveDark,
             primaryColor = primaryColor,
-            onSave = { updated ->
-                MaxHzPrefs.saveAppRefreshRule(context, updated)
-                editingRule = null
+            onSave = { adaptive, maxHz, minHz ->
+                val newRules = targets.map { pkg ->
+                    MaxHzPrefs.AppRefreshRule(
+                        packageName = pkg,
+                        adaptive = adaptive,
+                        maxHz = maxHz,
+                        minHz = if (adaptive) minHz.coerceAtMost(maxHz) else maxHz
+                    )
+                }
+                MaxHzPrefs.saveAppRefreshRules(context, newRules)
+                editingPackages = null
                 refreshState()
                 MaxHzService.sync(context)
                 if (!AccessibilityHelper.isInstantSwitchAlive()) {
                     Toast.makeText(context, context.getString(R.string.maxhz_rule_saved_need_engine_toast), Toast.LENGTH_LONG).show()
+                } else if (targets.size == 1) {
+                    val label = AppIconCache.peekLabel(firstPkg) ?: firstPkg
+                    Toast.makeText(context, context.getString(R.string.maxhz_rule_saved_toast, label), Toast.LENGTH_SHORT).show()
                 } else {
-                    Toast.makeText(context, context.getString(R.string.maxhz_rule_saved_toast, appLabels[updated.packageName] ?: updated.packageName), Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, context.getString(R.string.maxhz_rules_batch_saved_toast, targets.size), Toast.LENGTH_SHORT).show()
                 }
             },
-            onDismiss = { editingRule = null }
+            onDismiss = { editingPackages = null }
         )
     }
 
@@ -568,112 +561,74 @@ fun AppRulesScreen(bottomPadding: Dp) {
     }
 }
 
-@Composable
-private fun SingleAppPickerDialog(
-    context: Context,
-    isDark: Boolean,
-    onPick: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var query by remember { mutableStateOf("") }
-    var showSystem by remember { mutableStateOf(false) }
-    var allApps by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
-
-    // 先过滤系统应用再解析名称：默认仅加载用户应用，开启「显示系统应用」时才解析系统包
-    LaunchedEffect(showSystem) {
-        allApps = withContext(Dispatchers.IO) {
-            val pm = context.packageManager
-            InstalledPackages.all(context, 0)
-                .filter { pi ->
-                    showSystem || (((pi.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_SYSTEM) == 0)
-                }
-                .map { pi -> pi.packageName to appLabel(pm, pi) }
-                .sortedBy { it.second.lowercase() }
-        }
-    }
-
-    val filtered = remember(allApps, query) {
-        val q = query.trim().lowercase()
-        if (q.isEmpty()) {
-            allApps
-        } else {
-            allApps.filter { (pkg, label) ->
-                pkg.lowercase().contains(q) || label.lowercase().contains(q)
-            }
-        }
-    }
-
-    CenteredAppDialog(
-        show = true,
-        title = stringResource(R.string.maxhz_pick_single_app_title),
-        onDismissRequest = onDismiss
-    ) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = { Text(stringResource(R.string.maxhz_search_app_hint)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(stringResource(R.string.apps_show_system_title), fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurface)
-            Switch(checked = showSystem, onCheckedChange = { showSystem = it })
-        }
-        LazyColumn(modifier = Modifier.heightIn(max = 280.dp)) {
-            items(filtered, key = { it.first }) { (pkg, label) ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onPick(pkg) }
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    AppIcon(pkg)
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(label, fontSize = 13.5.sp, color = MiuixTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(pkg, fontSize = 11.5.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
-        }
-        GlassPillButton(
-            text = stringResource(R.string.common_cancel),
-            isDark = isDark,
-            style = GlassButtonStyle.Regular,
-            modifier = Modifier.fillMaxWidth(),
-            onClick = onDismiss
-        )
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AppRefreshRuleEditorDialog(
-    rule: MaxHzPrefs.AppRefreshRule,
-    appName: String,
+    targetPackages: List<String>,
+    initialRule: MaxHzPrefs.AppRefreshRule,
     isDark: Boolean,
     primaryColor: Color,
-    onSave: (MaxHzPrefs.AppRefreshRule) -> Unit,
+    onSave: (adaptive: Boolean, maxHz: Int, minHz: Int) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var adaptive by remember { mutableStateOf(rule.adaptive) }
-    var maxHz by remember { mutableIntStateOf(rule.maxHz) }
-    var minHz by remember { mutableIntStateOf(rule.minHz.coerceAtMost(rule.maxHz)) }
+    val context = LocalContext.current
+    var adaptive by remember(initialRule) { mutableStateOf(initialRule.adaptive) }
+    var maxHz by remember(initialRule) { mutableIntStateOf(initialRule.maxHz) }
+    var minHz by remember(initialRule) { mutableIntStateOf(initialRule.minHz.coerceAtMost(initialRule.maxHz)) }
+
+    val singlePkg = targetPackages.singleOrNull()
+    var singleAppName by remember(singlePkg) {
+        mutableStateOf(singlePkg?.let { AppIconCache.peekLabel(it) } ?: singlePkg.orEmpty())
+    }
+    LaunchedEffect(singlePkg) {
+        if (singlePkg != null && singleAppName == singlePkg) {
+            singleAppName = AppIconCache.loadLabelAsync(context, singlePkg)
+        }
+    }
+
+    val dialogTitle = if (singlePkg != null) {
+        singleAppName.ifBlank { singlePkg }
+    } else {
+        stringResource(R.string.maxhz_batch_rule_editor_title, targetPackages.size)
+    }
+    val dialogSummary = if (singlePkg != null) {
+        singlePkg
+    } else {
+        targetPackages.take(3).joinToString(", ") + if (targetPackages.size > 3) " ..." else ""
+    }
 
     val maxChoices = listOf(120, 90, 60, 48, 30, 24)
     val minChoices = listOf(120, 90, 60, 48, 30, 24, 10).filter { it <= maxHz }
 
     CenteredAppDialog(
         show = true,
-        title = appName,
-        summary = rule.packageName,
+        title = dialogTitle,
+        summary = dialogSummary,
         onDismissRequest = onDismiss
     ) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            PRESETS.forEach { preset ->
+                val isSelected = adaptive == preset.adaptive &&
+                    maxHz == preset.maxHz &&
+                    (!preset.adaptive || minHz == preset.minHz)
+                val label = stringResource(preset.titleRes)
+                GlassFilterChip(
+                    selected = isSelected,
+                    label = label,
+                    isDark = isDark,
+                    primaryColor = primaryColor,
+                    onClick = {
+                        adaptive = preset.adaptive
+                        maxHz = preset.maxHz
+                        minHz = preset.minHz
+                    }
+                )
+            }
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -697,15 +652,20 @@ private fun AppRefreshRuleEditorDialog(
             fontWeight = FontWeight.Medium,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary
         )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
             maxChoices.forEach { hz ->
-                FilterChip(
+                GlassFilterChip(
                     selected = maxHz == hz,
+                    label = "${hz}Hz",
+                    isDark = isDark,
+                    primaryColor = primaryColor,
                     onClick = {
                         maxHz = hz
                         if (minHz > hz) minHz = hz
-                    },
-                    label = { Text("${hz}Hz") }
+                    }
                 )
             }
         }
@@ -717,12 +677,17 @@ private fun AppRefreshRuleEditorDialog(
                 fontWeight = FontWeight.Medium,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary
             )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 minChoices.forEach { hz ->
-                    FilterChip(
+                    GlassFilterChip(
                         selected = minHz == hz,
-                        onClick = { minHz = hz },
-                        label = { Text("${hz}Hz") }
+                        label = "${hz}Hz",
+                        isDark = isDark,
+                        primaryColor = primaryColor,
+                        onClick = { minHz = hz }
                     )
                 }
             }
@@ -744,16 +709,7 @@ private fun AppRefreshRuleEditorDialog(
                 isDark = isDark,
                 style = GlassButtonStyle.Prominent(primaryColor),
                 modifier = Modifier.weight(1f),
-                onClick = {
-                    onSave(
-                        MaxHzPrefs.AppRefreshRule(
-                            packageName = rule.packageName,
-                            adaptive = adaptive,
-                            maxHz = maxHz,
-                            minHz = if (adaptive) minHz.coerceAtMost(maxHz) else maxHz
-                        )
-                    )
-                }
+                onClick = { onSave(adaptive, maxHz, minHz) }
             )
         }
     }

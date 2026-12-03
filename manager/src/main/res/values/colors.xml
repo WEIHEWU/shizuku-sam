@@ -18,4 +18,7 @@
     <!-- The icon is a bitmap drawn in white, so its colour is a tint: dark marks on the light
          card, and the same white on the dark one. -->
     <color name="widget_icon_tint">#DE000000</color>
+
+    <color name="glass_dialog_bg">#EBFFFDFB</color>
+    <color name="glass_dialog_stroke">#FFFFFFFF</color>
 </resources>

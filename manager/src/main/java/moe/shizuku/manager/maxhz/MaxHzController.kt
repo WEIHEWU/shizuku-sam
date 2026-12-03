@@ -2083,56 +2083,58 @@ object MaxHzController {
         )
     }
 
-    fun readDozeWhitelistPackages(): MaxHzShell.Result {
+    fun readDozeWhitelistRaw(): MaxHzShell.Result {
         return MaxHzShell.exec(
             """
-            dumpsys deviceidle sys-whitelist 2>/dev/null \
-              | sed 's/^system-excidle,//; s/^system,//; s/^except-idle,//; s/^user,//' \
-              | grep -E '^[A-Za-z0-9_]+([.][A-Za-z0-9_]+)+' \
-              | awk '!seen[${'$'}0]++'
-            dumpsys deviceidle whitelist 2>/dev/null \
-              | sed 's/^system-excidle,//; s/^system,//; s/^except-idle,//; s/^user,//' \
-              | grep -E '^[A-Za-z0-9_]+([.][A-Za-z0-9_]+)+' \
-              | awk '!seen[${'$'}0]++'
+            dumpsys deviceidle whitelist 2>/dev/null || true
+            """.trimIndent()
+        )
+    }
+
+    fun readDozeWhitelistPackages(): MaxHzShell.Result {
+        return readDozeWhitelistRaw()
+    }
+
+    fun setDozeWhitelistPackages(packages: Collection<String>, enabled: Boolean): MaxHzShell.Result {
+        val valid = packages
+            .map { it.trim() }
+            .filter { it.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) }
+            .distinct()
+        if (valid.isEmpty()) {
+            return MaxHzShell.Result(-1, "", "包名无效")
+        }
+        val pkgListArg = valid.joinToString(" ") { "'$it'" }
+        return MaxHzShell.exec(
+            """
+            ok=0
+            fail=0
+            for pkg in $pkgListArg; do
+              if [ "${if (enabled) "1" else "0"}" = "1" ]; then
+                if cmd deviceidle whitelist +"${'$'}pkg" 2>/dev/null || dumpsys deviceidle whitelist +"${'$'}pkg" 2>/dev/null; then
+                  cmd appops set "${'$'}pkg" RUN_IN_BACKGROUND default >/dev/null 2>&1 || true
+                  cmd appops set "${'$'}pkg" RUN_ANY_IN_BACKGROUND default >/dev/null 2>&1 || true
+                  ok=${'$'}((ok + 1))
+                else
+                  fail=${'$'}((fail + 1))
+                fi
+              else
+                cmd deviceidle whitelist -"${'$'}pkg" 2>/dev/null \
+                  || dumpsys deviceidle whitelist -"${'$'}pkg" 2>/dev/null \
+                  || true
+                cmd appops set "${'$'}pkg" RUN_IN_BACKGROUND ignore >/dev/null 2>&1 || true
+                cmd appops set "${'$'}pkg" RUN_ANY_IN_BACKGROUND ignore >/dev/null 2>&1 || true
+                am set-standby-bucket "${'$'}pkg" restricted >/dev/null 2>&1 || true
+                ok=${'$'}((ok + 1))
+              fi
+            done
+            echo "ok=${'$'}ok fail=${'$'}fail"
+            [ "${'$'}ok" -gt 0 ] && exit 0 || exit 1
             """.trimIndent()
         )
     }
 
     fun setDozeWhitelistPackage(packageName: String, enabled: Boolean): MaxHzShell.Result {
-        val safe = packageName.trim()
-        if (!safe.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+"))) {
-            return MaxHzShell.Result(-1, "", "包名无效")
-        }
-        val op = if (enabled) "+" else "-"
-        val action = if (enabled) "加入" else "移出"
-        return MaxHzShell.exec(
-            """
-            pkg="$safe"
-            if [ "${if (enabled) "1" else "0"}" = "1" ]; then
-              cmd deviceidle whitelist +${'$'}pkg 2>/dev/null \
-                || dumpsys deviceidle whitelist +${'$'}pkg 2>/dev/null \
-                || exit 1
-              cmd appops set "${'$'}pkg" RUN_IN_BACKGROUND default >/dev/null 2>&1 || true
-              cmd appops set "${'$'}pkg" RUN_ANY_IN_BACKGROUND default >/dev/null 2>&1 || true
-              echo "已加入后台保护名单：${safe}"
-              exit 0
-            else
-              cmd deviceidle whitelist -${'$'}pkg 2>/dev/null \
-                || dumpsys deviceidle whitelist -${'$'}pkg 2>/dev/null \
-                || true
-              cmd appops set "${'$'}pkg" RUN_IN_BACKGROUND ignore >/dev/null 2>&1 || true
-              cmd appops set "${'$'}pkg" RUN_ANY_IN_BACKGROUND ignore >/dev/null 2>&1 || true
-              am set-standby-bucket "${'$'}pkg" restricted >/dev/null 2>&1 || true
-              sys_check="${'$'}(dumpsys deviceidle sys-whitelist 2>/dev/null || true)"
-              if printf '%s' "${'$'}sys_check" | grep -Fq "${'$'}pkg"; then
-                echo "提示：${safe} 属系统出厂保护组件，已撤销后台权限并移入受限待机桶。"
-              else
-                echo "已移出后台保护名单并限制后台：${safe}"
-              fi
-              exit 0
-            fi
-            """.trimIndent()
-        )
+        return setDozeWhitelistPackages(listOf(packageName), enabled)
     }
 
     fun readDozeHistory(): MaxHzShell.Result {

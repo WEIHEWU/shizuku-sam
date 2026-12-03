@@ -4,25 +4,33 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import moe.shizuku.manager.MainActivity
 import moe.shizuku.manager.R
 import moe.shizuku.manager.app.AppActivity
 import moe.shizuku.manager.ktx.toHtml
+import moe.shizuku.manager.maxhz.CenteredAppDialog
+import moe.shizuku.manager.maxhz.GlassButtonStyle
+import moe.shizuku.manager.maxhz.GlassPillButton
+import moe.shizuku.manager.ui.theme.LocalAmoledTheme
+import moe.shizuku.manager.ui.theme.LocalIsDarkTheme
+import moe.shizuku.manager.ui.theme.ShizukuTheme
 import rikka.html.text.HtmlCompat
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 class LegacyIsNotSupportedActivity : AppActivity() {
 
     companion object {
-
-        /**
-         * Activity result: user denied request (only API pre-23).
-         */
         private inline val RESULT_CANCELED get() = Activity.RESULT_CANCELED
-
-        /**
-         * Activity result: error, such as manager app itself not authorized.
-         */
         private const val RESULT_ERROR = 1
     }
 
@@ -44,38 +52,74 @@ class LegacyIsNotSupportedActivity : AppActivity() {
         }
 
         val label = try {
-            ai.loadLabel(packageManager)
+            ai.loadLabel(packageManager).toString()
         } catch (e: Exception) {
             ai.packageName
         }
 
         val v3Support = ai.metaData?.getBoolean("moe.shizuku.client.V3_SUPPORT") == true
-        if (v3Support) {
-            MaterialAlertDialogBuilder(this)
-                    .setTitle(getString(R.string.dialog_requesting_legacy_title, label))
-                    .setMessage(getString(R.string.dialog_requesting_legacy_message, label).toHtml(HtmlCompat.FROM_HTML_OPTION_TRIM_WHITESPACE))
-                    .setPositiveButton(android.R.string.ok, null)
-                    .setNeutralButton(R.string.dialog_requesting_legacy_button_open_shizuku) { _, _ ->
-                        startActivity(Intent(this, MainActivity::class.java)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    }
-                    .setOnDismissListener {
-                        setResult(RESULT_ERROR)
-                        finish()
-                    }
-                    .setCancelable(false)
-                    .show()
+        val titleText = if (v3Support) {
+            getString(R.string.dialog_requesting_legacy_title, label)
         } else {
-            MaterialAlertDialogBuilder(this)
-                    .setTitle(getString(R.string.dialog_legacy_not_support_title, label))
-                    .setMessage(getString(R.string.dialog_legacy_not_support_message, label).toHtml(HtmlCompat.FROM_HTML_OPTION_TRIM_WHITESPACE))
-                    .setPositiveButton(android.R.string.ok, null)
-                    .setOnDismissListener {
-                        setResult(RESULT_ERROR)
-                        finish()
+            getString(R.string.dialog_legacy_not_support_title, label)
+        }
+        val messageText = if (v3Support) {
+            getString(R.string.dialog_requesting_legacy_message, label)
+                .toHtml(HtmlCompat.FROM_HTML_OPTION_TRIM_WHITESPACE).toString()
+        } else {
+            getString(R.string.dialog_legacy_not_support_message, label)
+                .toHtml(HtmlCompat.FROM_HTML_OPTION_TRIM_WHITESPACE).toString()
+        }
+
+        fun closeWithError() {
+            setResult(RESULT_ERROR)
+            finish()
+        }
+
+        setContent {
+            ShizukuTheme {
+                val isDark = LocalIsDarkTheme.current || LocalAmoledTheme.current
+                val primaryColor = MaterialTheme.colorScheme.primary
+                CenteredAppDialog(
+                    show = true,
+                    title = titleText,
+                    onDismissRequest = { closeWithError() }
+                ) {
+                    Text(
+                        text = messageText,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        color = MiuixTheme.colorScheme.onSurface
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (v3Support) {
+                            GlassPillButton(
+                                text = stringResource(R.string.dialog_requesting_legacy_button_open_shizuku),
+                                isDark = isDark,
+                                style = GlassButtonStyle.Regular,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    startActivity(
+                                        Intent(this@LegacyIsNotSupportedActivity, MainActivity::class.java)
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                    closeWithError()
+                                }
+                            )
+                        }
+                        GlassPillButton(
+                            text = stringResource(android.R.string.ok),
+                            isDark = isDark,
+                            style = GlassButtonStyle.Prominent(primaryColor),
+                            modifier = Modifier.weight(1f),
+                            onClick = { closeWithError() }
+                        )
                     }
-                    .setCancelable(false)
-                    .show()
+                }
+            }
         }
     }
 }
