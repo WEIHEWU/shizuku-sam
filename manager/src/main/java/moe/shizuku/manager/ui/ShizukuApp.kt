@@ -24,6 +24,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -38,9 +39,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import moe.shizuku.manager.R
+import moe.shizuku.manager.authorization.AuthorizationManager
 import moe.shizuku.manager.maxhz.AppRulesScreen
 import moe.shizuku.manager.maxhz.BackdropProvider
 import moe.shizuku.manager.maxhz.GLASS_DOCK_CLEARANCE_DP
@@ -55,6 +59,7 @@ import moe.shizuku.manager.ui.theme.LocalIsDarkTheme
 import moe.shizuku.manager.ui.theme.ShizukuTheme
 import moe.shizuku.manager.update.AppUpdateDialog
 import moe.shizuku.manager.update.AppUpdater
+import moe.shizuku.manager.utils.ShizukuStateMachine
 
 private val MaxContentWidth = 600.dp
 
@@ -150,11 +155,11 @@ private fun MainTabs(pagerState: PagerState) {
         }
     }
 
-    var warmUp by remember { mutableStateOf(false) }
     var pendingRelease by remember { mutableStateOf<AppUpdater.ReleaseInfo?>(null) }
+    var grantedCount by remember { mutableIntStateOf(0) }
+
     LaunchedEffect(Unit) {
         delay(1500)
-        warmUp = true
         if (AppUpdater.shouldPerformAutoCheck()) {
             AppUpdater.markAutoCheckPerformed()
             AppUpdater.checkForUpdate(context).onSuccess { release ->
@@ -165,7 +170,29 @@ private fun MainTabs(pagerState: PagerState) {
         }
     }
 
-    var grantedCount by remember { mutableIntStateOf(0) }
+    // 仅通过 Binder 查询授权整数标志位，不触发任何 loadLabel / loadIcon / .apk mmap
+    DisposableEffect(Unit) {
+        val refreshGrantedBadge: (ShizukuStateMachine.State) -> Unit = { state ->
+            if (state != ShizukuStateMachine.State.RUNNING) {
+                grantedCount = 0
+            } else {
+                scope.launch {
+                    val count = withContext(Dispatchers.IO) {
+                        val pkgs = runCatching {
+                            AuthorizationManager.getPackages(exclude = listOf(context.packageName))
+                        }.getOrDefault(emptyList())
+                        pkgs.count { pi ->
+                            val uid = pi.applicationInfo?.uid ?: return@count false
+                            runCatching { AuthorizationManager.granted(pi.packageName, uid) }.getOrDefault(false)
+                        }
+                    }
+                    grantedCount = count
+                }
+            }
+        }
+        ShizukuStateMachine.addListener(refreshGrantedBadge)
+        onDispose { ShizukuStateMachine.removeListener(refreshGrantedBadge) }
+    }
 
     val navigationBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bottomPadding = GLASS_DOCK_CLEARANCE_DP + navigationBottom
@@ -202,15 +229,12 @@ private fun MainTabs(pagerState: PagerState) {
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize(),
-                beyondViewportPageCount = tabLabels.size
+                beyondViewportPageCount = 0
             ) { page ->
-                val active = page == pagerState.settledPage
                 when (page) {
                     0 -> HomeScreen(bottomPadding = bottomPadding)
                     1 -> AppsScreen(
                         bottomPadding = bottomPadding,
-                        active = active,
-                        warmUp = warmUp,
                         onGrantedCount = { grantedCount = it }
                     )
                     2 -> PerformanceHardwareScreen(bottomPadding = bottomPadding)

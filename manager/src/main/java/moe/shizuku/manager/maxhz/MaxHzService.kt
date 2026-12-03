@@ -122,8 +122,12 @@ class MaxHzService : Service() {
 
     override fun onDestroy() {
         stopForegroundCompat()
-        unregisterReceiver(screenReceiver)
+        runCatching { unregisterReceiver(screenReceiver) }
+        pendingRefreshMode = null
+        refreshApplyJob?.cancel()
+        refreshApplyJob = null
         monitorJob?.cancel()
+        monitorJob = null
         scope.cancel()
         super.onDestroy()
     }

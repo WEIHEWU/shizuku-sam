@@ -14,6 +14,7 @@ import androidx.fragment.app.FragmentActivity
 import moe.shizuku.manager.adb.AdbPairingService
 import moe.shizuku.manager.receiver.ShizukuReceiverStarter
 import moe.shizuku.manager.ui.ShizukuApp
+import moe.shizuku.manager.utils.AppIconCache
 import moe.shizuku.manager.utils.AppLocale
 
 class MainActivity : FragmentActivity() {
@@ -37,6 +38,13 @@ class MainActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         AppLocale.reconcile(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) {
+            AppIconCache.onUiStopped()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

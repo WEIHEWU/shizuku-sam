@@ -1576,16 +1576,20 @@ private fun AotAppPickerDialog(
 ) {
     var mode by remember { mutableStateOf("speed-profile") }
     var query by remember { mutableStateOf("") }
+    var showSystem by remember { mutableStateOf(false) }
     var apps by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
 
-    LaunchedEffect(Unit) {
+    // 默认仅处理用户应用；勾选「显示系统应用」后才加载并解析系统包名称
+    LaunchedEffect(showSystem) {
         apps = withContext(Dispatchers.IO) {
             val pm = context.packageManager
             InstalledPackages.all(context, 0)
-                .filter { (it.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_SYSTEM == 0 }
+                .filter { pi ->
+                    showSystem || (((pi.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_SYSTEM) == 0)
+                }
                 .map { it.packageName to appLabel(pm, it) }
-                .sortedBy { it.second }
+                .sortedBy { it.second.lowercase() }
         }
     }
 
@@ -1619,6 +1623,14 @@ private fun AotAppPickerDialog(
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(stringResource(R.string.apps_show_system_title), fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurface)
+            Switch(checked = showSystem, onCheckedChange = { showSystem = it })
+        }
         LazyColumn(modifier = Modifier.heightIn(max = 260.dp)) {
             items(filtered, key = { it.first }) { (pkg, label) ->
                 val checked = pkg in selected
@@ -1787,16 +1799,21 @@ internal fun InstalledAppMultiPickerDialog(
     onDismiss: () -> Unit
 ) {
     var query by remember { mutableStateOf("") }
+    var showSystem by remember { mutableStateOf(false) }
     var apps by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     var selected by remember { mutableStateOf(initialSelected) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(showSystem) {
         apps = withContext(Dispatchers.IO) {
             val pm = context.packageManager
             InstalledPackages.all(context, 0)
-                .filter { (it.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_SYSTEM == 0 }
+                .filter { pi ->
+                    showSystem ||
+                        (((pi.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_SYSTEM) == 0) ||
+                        pi.packageName in initialSelected
+                }
                 .map { it.packageName to appLabel(pm, it) }
-                .sortedWith(compareByDescending<Pair<String, String>> { it.first in initialSelected }.thenBy { it.second })
+                .sortedWith(compareByDescending<Pair<String, String>> { it.first in initialSelected }.thenBy { it.second.lowercase() })
         }
     }
 
@@ -1818,6 +1835,14 @@ internal fun InstalledAppMultiPickerDialog(
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(stringResource(R.string.apps_show_system_title), fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurface)
+            Switch(checked = showSystem, onCheckedChange = { showSystem = it })
+        }
         LazyColumn(modifier = Modifier.heightIn(max = 280.dp)) {
             items(filtered, key = { it.first }) { (pkg, label) ->
                 val checked = pkg in selected

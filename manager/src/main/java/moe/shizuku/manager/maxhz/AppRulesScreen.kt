@@ -67,6 +67,7 @@ import moe.shizuku.manager.ui.component.appLabel
 import moe.shizuku.manager.ui.theme.LocalAmoledTheme
 import moe.shizuku.manager.ui.theme.LocalIsDarkTheme
 import moe.shizuku.manager.utils.AccessibilityHelper
+import moe.shizuku.manager.utils.AppIconCache
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -121,9 +122,17 @@ fun AppRulesScreen(bottomPadding: Dp) {
 
     LaunchedEffect(Unit) {
         refreshState()
+    }
+
+    // 仅按需解析当前已保存规则涉及的包名（通常 0~10 个），严禁全机扫描 500+ 系统 APK
+    LaunchedEffect(rules) {
+        val rulePkgs = rules.map { it.packageName }.distinct()
+        if (rulePkgs.isEmpty()) {
+            appLabels = emptyMap()
+            return@LaunchedEffect
+        }
         appLabels = withContext(Dispatchers.IO) {
-            val pm = context.packageManager
-            InstalledPackages.all(context, 0).associate { it.packageName to appLabel(pm, it) }
+            rulePkgs.associateWith { pkg -> AppIconCache.resolveLabel(context, pkg) }
         }
     }
 
@@ -568,23 +577,29 @@ private fun SingleAppPickerDialog(
 ) {
     var query by remember { mutableStateOf("") }
     var showSystem by remember { mutableStateOf(false) }
-    var allApps by remember { mutableStateOf<List<Triple<String, String, Boolean>>>(emptyList()) }
+    var allApps by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
 
-    LaunchedEffect(Unit) {
+    // 先过滤系统应用再解析名称：默认仅加载用户应用，开启「显示系统应用」时才解析系统包
+    LaunchedEffect(showSystem) {
         allApps = withContext(Dispatchers.IO) {
             val pm = context.packageManager
-            InstalledPackages.all(context, 0).map { pi ->
-                val isSystem = ((pi.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_SYSTEM) != 0
-                Triple(pi.packageName, appLabel(pm, pi), isSystem)
-            }.sortedBy { it.second }
+            InstalledPackages.all(context, 0)
+                .filter { pi ->
+                    showSystem || (((pi.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_SYSTEM) == 0)
+                }
+                .map { pi -> pi.packageName to appLabel(pm, pi) }
+                .sortedBy { it.second.lowercase() }
         }
     }
 
-    val filtered = remember(allApps, query, showSystem) {
+    val filtered = remember(allApps, query) {
         val q = query.trim().lowercase()
-        allApps.filter { (pkg, label, isSys) ->
-            (showSystem || !isSys) &&
-                (q.isEmpty() || pkg.lowercase().contains(q) || label.lowercase().contains(q))
+        if (q.isEmpty()) {
+            allApps
+        } else {
+            allApps.filter { (pkg, label) ->
+                pkg.lowercase().contains(q) || label.lowercase().contains(q)
+            }
         }
     }
 
@@ -609,7 +624,7 @@ private fun SingleAppPickerDialog(
             Switch(checked = showSystem, onCheckedChange = { showSystem = it })
         }
         LazyColumn(modifier = Modifier.heightIn(max = 280.dp)) {
-            items(filtered, key = { it.first }) { (pkg, label, _) ->
+            items(filtered, key = { it.first }) { (pkg, label) ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

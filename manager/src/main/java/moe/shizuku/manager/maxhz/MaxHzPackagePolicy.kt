@@ -295,6 +295,9 @@ object MaxHzPackagePolicy {
         return isGameApp(context, info, labelOverride = null)
     }
 
+    // 有界启发式游戏识别缓存，避免后台无障碍服务每次切换前台应用都调用 loadLabel 触发 .apk mmap
+    private val heuristicGameCache = androidx.collection.LruCache<String, Boolean>(128)
+
     fun isGameApp(context: Context, info: ApplicationInfo, labelOverride: String? = null): Boolean {
         val pkg = info.packageName ?: return false
         if (pkg == context.packageName) return false
@@ -303,30 +306,36 @@ object MaxHzPackagePolicy {
         if (pkg in MaxHzPrefs.gameAutoPerformancePackages(context)) return true
         if (pkg in NON_GAME_MANAGEMENT_PACKAGES) return false
 
-        if (info.category == ApplicationInfo.CATEGORY_GAME) return true
-        @Suppress("DEPRECATION")
-        if ((info.flags and ApplicationInfo.FLAG_IS_GAME) != 0) return true
-        if (matchesGamePackageHeuristics(pkg)) return true
-
-        // 针对用户安装应用，结合展示名称关键词辅助识别国产渠道服、双开分身或未声明 category 的游戏
-        if (isUserInstalledApp(context, info)) {
-            val label = (labelOverride ?: runCatching { info.loadLabel(context.packageManager).toString() }.getOrNull())
-                ?.lowercase(Locale.ROOT)
-                .orEmpty()
-            if (label.isNotBlank() &&
-                !label.contains("助手") &&
-                !label.contains("社区") &&
-                !label.contains("论坛") &&
-                !label.contains("壁纸") &&
-                !label.contains("百科") &&
-                !label.contains("攻略")
-            ) {
-                if (GAME_LABEL_KEYWORDS.any { kw -> label.contains(kw) }) {
-                    return true
-                }
-            }
+        if (labelOverride == null) {
+            heuristicGameCache[pkg]?.let { return it }
         }
-        return false
+
+        val detected = when {
+            info.category == ApplicationInfo.CATEGORY_GAME -> true
+            @Suppress("DEPRECATION")
+            ((info.flags and ApplicationInfo.FLAG_IS_GAME) != 0) -> true
+            matchesGamePackageHeuristics(pkg) -> true
+            isUserInstalledApp(context, info) -> {
+                val label = (
+                    labelOverride
+                        ?: info.nonLocalizedLabel?.toString()?.takeIf { it.isNotBlank() }
+                        ?: runCatching { info.loadLabel(context.packageManager).toString() }.getOrNull()
+                    )?.lowercase(Locale.ROOT).orEmpty()
+                label.isNotBlank() &&
+                    !label.contains("助手") &&
+                    !label.contains("社区") &&
+                    !label.contains("论坛") &&
+                    !label.contains("壁纸") &&
+                    !label.contains("百科") &&
+                    !label.contains("攻略") &&
+                    GAME_LABEL_KEYWORDS.any { kw -> label.contains(kw) }
+            }
+            else -> false
+        }
+        if (labelOverride == null) {
+            heuristicGameCache.put(pkg, detected)
+        }
+        return detected
     }
 
     private fun matchesGamePackageHeuristics(packageName: String): Boolean {

@@ -40,9 +40,9 @@ private val DefaultOnDraw: ContentDrawScope.() -> Unit = { drawContent() }
 @Composable
 fun rememberLayerBackdrop(
     graphicsLayer: GraphicsLayer = rememberGraphicsLayer(),
-    blurredGraphicsLayer: GraphicsLayer = rememberGraphicsLayer(),
     blurRadius: Dp = 18.dp,
     vibrancy: ColorFilter? = null,
+    blurredGraphicsLayer: GraphicsLayer? = if (blurRadius > 0.dp || vibrancy != null) rememberGraphicsLayer() else null,
     onDraw: ContentDrawScope.() -> Unit = DefaultOnDraw
 ): LayerBackdrop {
     return remember(graphicsLayer, blurredGraphicsLayer, blurRadius, vibrancy, onDraw) {
@@ -53,7 +53,7 @@ fun rememberLayerBackdrop(
 @Stable
 class LayerBackdrop internal constructor(
     val graphicsLayer: GraphicsLayer,
-    val blurredGraphicsLayer: GraphicsLayer,
+    val blurredGraphicsLayer: GraphicsLayer?,
     val blurRadius: Dp,
     val vibrancy: ColorFilter?,
     internal val onDraw: ContentDrawScope.() -> Unit
@@ -96,8 +96,9 @@ class LayerBackdrop internal constructor(
                 }
             translate(-offset.x, -offset.y)
         }) {
-            if (blurRadius > 0.dp || vibrancy != null) {
-                drawLayer(blurredGraphicsLayer)
+            val blurredLayer = blurredGraphicsLayer
+            if ((blurRadius > 0.dp || vibrancy != null) && blurredLayer != null) {
+                drawLayer(blurredLayer)
             } else {
                 drawLayer(graphicsLayer)
             }

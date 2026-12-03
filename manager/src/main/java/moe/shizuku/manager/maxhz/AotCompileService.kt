@@ -245,10 +245,7 @@ class AotCompileService : Service() {
                 }
 
                 _stateFlow.value = _stateFlow.value.copy(
-                    successCount = successCount,
-                    succeededPkgs = succeededPkgs.toList(),
-                    succeededSummary = succeededSummary.toList(),
-                    failedSummary = failedSummary.toList()
+                    successCount = successCount
                 )
             }
 

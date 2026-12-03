@@ -103,7 +103,8 @@ private class LayerBackdropNode(
             ) { backdrop.onDraw(this@draw) }
 
             val radius = backdrop.blurRadius.toPx()
-            if (radius > 0f || backdrop.vibrancy != null) {
+            val blurredLayer = backdrop.blurredGraphicsLayer
+            if (blurredLayer != null && (radius > 0f || backdrop.vibrancy != null)) {
                 val vibrancyInput = backdrop.vibrancy?.let {
                     if (isRenderEffectSupported()) ColorFilterEffect(null, it) else null
                 }
@@ -114,11 +115,11 @@ private class LayerBackdropNode(
                         vibrancyInput
                     }
                 recordLayer(
-                    backdrop.blurredGraphicsLayer,
+                    blurredLayer,
                     this@LayerBackdropNode
                 ) { drawLayer(backdrop.graphicsLayer) }
                 backdrop.graphicsLayer.renderEffect = null
-                backdrop.blurredGraphicsLayer.renderEffect = null
+                blurredLayer.renderEffect = null
             }
 
             // 通知下游玻璃：采样源换了新的，离屏内容得重录

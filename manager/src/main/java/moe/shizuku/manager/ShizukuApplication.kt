@@ -12,6 +12,7 @@ import moe.shizuku.manager.maxhz.MaxHzService
 import moe.shizuku.manager.receiver.UserUnlockedStarter
 import moe.shizuku.manager.receiver.WatchdogAlarmReceiver
 import moe.shizuku.manager.service.WatchdogService
+import moe.shizuku.manager.utils.AppIconCache
 import moe.shizuku.manager.utils.AppLocale
 import moe.shizuku.manager.utils.BootTimeline
 import moe.shizuku.manager.utils.Diag
@@ -123,6 +124,16 @@ class ShizukuApplication : Application() {
         appContext = applicationContext
         recordCrashes()
         init(this)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        AppIconCache.trimMemory(level)
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        AppIconCache.evictAll()
     }
 
 }

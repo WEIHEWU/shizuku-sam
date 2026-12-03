@@ -165,6 +165,10 @@ class MaxHzAccessibilityService : AccessibilityService() {
             pendingJob?.cancel()
             gameAutoJob?.cancel()
             transientGameAutoReconcileJob?.cancel()
+            gamePackageCache.clear()
+        }
+        synchronized(gameAutoTrace) {
+            gameAutoTrace.clear()
         }
         val manualDisableLikely = lastSeenPackage?.contains("settings", ignoreCase = true) == true
         if (instance === this) {
@@ -181,6 +185,19 @@ class MaxHzAccessibilityService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
+        synchronized(gameAutoStateLock) {
+            pendingPackage = null
+            pendingGameAutoTarget = null
+            pendingGameAutoPackage = null
+            pendingGameAutoGeneration = null
+            pendingJob?.cancel()
+            gameAutoJob?.cancel()
+            transientGameAutoReconcileJob?.cancel()
+            gamePackageCache.clear()
+        }
+        synchronized(gameAutoTrace) {
+            gameAutoTrace.clear()
+        }
         val manualDisableLikely = lastSeenPackage?.contains("settings", ignoreCase = true) == true
         if (instance === this) {
             instance = null

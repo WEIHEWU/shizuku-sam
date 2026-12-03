@@ -57,6 +57,7 @@ import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import moe.shizuku.manager.Manifest
 import moe.shizuku.manager.R
 import moe.shizuku.manager.authorization.AuthorizationManager
 import moe.shizuku.manager.authorization.GrantAuthenticator
@@ -83,11 +84,24 @@ private enum class AppAuthTab {
     UNGRANTED
 }
 
+private data class AppAuthItem(
+    val packageInfo: PackageInfo,
+    val key: String,
+    val label: String,
+    val isGranted: Boolean
+)
+
+private fun isShizukuClientCandidate(pi: PackageInfo, isGranted: Boolean): Boolean {
+    if (isGranted) return true
+    val ai = pi.applicationInfo ?: return false
+    val hasMeta = ai.metaData?.getBoolean("moe.shizuku.client.V3_SUPPORT", false) == true
+    val requestsPerm = pi.requestedPermissions?.contains(Manifest.permission.API_V23) == true
+    return hasMeta || requestsPerm
+}
+
 @Composable
 fun AppsScreen(
     bottomPadding: Dp,
-    active: Boolean = true,
-    warmUp: Boolean = false,
     onGrantedCount: (Int) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -99,8 +113,8 @@ fun AppsScreen(
     val effectiveDark = isDark || isAmoled
     val primaryColor = MaterialTheme.colorScheme.primary
 
-    var all by remember { mutableStateOf<List<PackageInfo>>(emptyList()) }
-    var grantedKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var visibleItems by remember { mutableStateOf<List<AppAuthItem>>(emptyList()) }
+    var totalGrantedCount by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf("") }
     var selectedTab by remember { mutableStateOf(AppAuthTab.ALL) }
     var showSystemApps by remember { mutableStateOf(false) }
@@ -119,77 +133,89 @@ fun AppsScreen(
         onDispose { ShizukuStateMachine.removeListener(listener) }
     }
 
-    var loadedTag by remember { mutableStateOf<Triple<Boolean, Int, Int>?>(null) }
-    LaunchedEffect(running, active, warmUp, refreshKey, version) {
-        if (!active && !warmUp) return@LaunchedEffect
-        val tag = Triple(running, refreshKey, version)
-        if (loadedTag == tag) return@LaunchedEffect
-
+    LaunchedEffect(running, refreshKey, version, showSystemApps) {
         if (!running) {
-            all = emptyList()
-            grantedKeys = emptySet()
+            visibleItems = emptyList()
+            totalGrantedCount = 0
             loading = false
-            loadedTag = tag
             return@LaunchedEffect
         }
 
-        loading = all.isEmpty()
-        val (loaded, granted) = withContext(Dispatchers.IO) {
-            val pkgs = runCatching {
+        loading = visibleItems.isEmpty()
+        val (resolvedItems, grantedTotal) = withContext(Dispatchers.IO) {
+            val rawPkgs = runCatching {
                 AuthorizationManager.getPackages(exclude = listOf(context.packageName))
             }.getOrDefault(emptyList())
-            val grantedSet = pkgs.filter { pi ->
-                val uid = pi.applicationInfo?.uid ?: return@filter false
-                runCatching { AuthorizationManager.granted(pi.packageName, uid) }.getOrDefault(false)
-            }.map { it.rowKey() }.toSet()
-            pkgs to grantedSet
-        }
-        all = loaded
-        grantedKeys = granted
-        loading = false
-        loadedTag = tag
-    }
 
-    LaunchedEffect(grantedKeys.size) {
-        onGrantedCount(grantedKeys.size)
-    }
-
-    val visibleBase = remember(all, showSystemApps, grantedKeys) {
-        if (showSystemApps) {
-            all
-        } else {
-            all.filter { pi ->
-                val isSystem = ((pi.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_SYSTEM) != 0
-                !isSystem || pi.rowKey() in grantedKeys
+            val grantedKeys = HashSet<String>(rawPkgs.size)
+            val candidates = ArrayList<PackageInfo>(rawPkgs.size)
+            for (pi in rawPkgs) {
+                val uid = pi.applicationInfo?.uid ?: continue
+                val key = pi.rowKey()
+                val granted = runCatching {
+                    AuthorizationManager.granted(pi.packageName, uid)
+                }.getOrDefault(false)
+                if (granted) grantedKeys.add(key)
+                if (isShizukuClientCandidate(pi, granted)) {
+                    candidates.add(pi)
+                }
             }
+
+            // 先过滤系统应用，仅对即将展示的包调用 loadLabel，杜绝无关 APK 资源映射
+            val filtered = if (showSystemApps) {
+                candidates
+            } else {
+                candidates.filter { pi ->
+                    val isSystem = ((pi.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_SYSTEM) != 0
+                    !isSystem || pi.rowKey() in grantedKeys
+                }
+            }
+
+            val items = filtered.map { pi ->
+                val key = pi.rowKey()
+                AppAuthItem(
+                    packageInfo = pi,
+                    key = key,
+                    label = appLabel(pm, pi),
+                    isGranted = key in grantedKeys
+                )
+            }.sortedWith(
+                compareByDescending<AppAuthItem> { it.isGranted }
+                    .thenBy { it.label.lowercase() }
+            )
+
+            items to grantedKeys.size
         }
+        visibleItems = resolvedItems
+        totalGrantedCount = grantedTotal
+        loading = false
     }
 
-    val allCount = visibleBase.size
-    val grantedCount = remember(visibleBase, grantedKeys) {
-        visibleBase.count { it.rowKey() in grantedKeys }
+    LaunchedEffect(totalGrantedCount) {
+        onGrantedCount(totalGrantedCount)
+    }
+
+    val allCount = visibleItems.size
+    val grantedCount = remember(visibleItems) {
+        visibleItems.count { it.isGranted }
     }
     val ungrantedCount = (allCount - grantedCount).coerceAtLeast(0)
 
-    val shown = remember(visibleBase, selectedTab, query, grantedKeys) {
+    val shown = remember(visibleItems, selectedTab, query) {
         val q = query.trim()
         val byTab = when (selectedTab) {
-            AppAuthTab.ALL -> visibleBase
-            AppAuthTab.GRANTED -> visibleBase.filter { it.rowKey() in grantedKeys }
-            AppAuthTab.UNGRANTED -> visibleBase.filter { it.rowKey() !in grantedKeys }
+            AppAuthTab.ALL -> visibleItems
+            AppAuthTab.GRANTED -> visibleItems.filter { it.isGranted }
+            AppAuthTab.UNGRANTED -> visibleItems.filter { !it.isGranted }
         }
-        val filtered = if (q.isEmpty()) {
+        if (q.isEmpty()) {
             byTab
         } else {
-            byTab.filter { pi ->
-                appLabel(pm, pi).contains(q, ignoreCase = true) ||
-                    pi.packageName.contains(q, ignoreCase = true)
+            byTab.filter { item ->
+                item.label.contains(q, ignoreCase = true) ||
+                    item.packageInfo.packageName.contains(q, ignoreCase = true)
             }
         }
-        filtered.sortedWith(
-            compareByDescending<PackageInfo> { it.rowKey() in grantedKeys }
-                .thenBy { appLabel(pm, it).lowercase() }
-        )
     }
 
     fun toggleGrant(pi: PackageInfo, grant: Boolean) {
@@ -470,10 +496,11 @@ fun AppsScreen(
             } else {
                 items(
                     items = shown,
-                    key = { it.rowKey() }
-                ) { pi ->
-                    val isGranted = pi.rowKey() in grantedKeys
-                    val label = remember(pi.packageName, pi.lastUpdateTime) { appLabel(pm, pi) }
+                    key = { it.key }
+                ) { item ->
+                    val pi = item.packageInfo
+                    val isGranted = item.isGranted
+                    val label = item.label
                     GlassCard(
                         isDark = effectiveDark,
                         isBlackNightTheme = isAmoled,

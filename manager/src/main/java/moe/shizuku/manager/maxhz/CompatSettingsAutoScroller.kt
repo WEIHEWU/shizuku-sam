@@ -120,24 +120,38 @@ object CompatSettingsAutoScroller {
             var safety = 0
             while (safety++ < 30) {
                 val parent: AccessibilityNodeInfo = try { curr.parent } catch (_: Throwable) { null } ?: break
+                try { curr.recycle() } catch (_: Throwable) {}
                 curr = parent
             }
             if (isSettingsPackage(curr.packageName?.toString())) {
                 return curr
             }
+            try { curr.recycle() } catch (_: Throwable) {}
         }
         val activeRoot = try { service.rootInActiveWindow } catch (_: Throwable) { null }
-        if (activeRoot != null && isSettingsPackage(activeRoot.packageName?.toString())) {
-            return activeRoot
+        if (activeRoot != null) {
+            if (isSettingsPackage(activeRoot.packageName?.toString())) {
+                return activeRoot
+            }
+            try { activeRoot.recycle() } catch (_: Throwable) {}
         }
         val windows = try { service.windows } catch (_: Throwable) { null }
         if (windows != null) {
+            var matchedRoot: AccessibilityNodeInfo? = null
             for (w in windows) {
-                val root = try { w.root } catch (_: Throwable) { null } ?: continue
-                if (isSettingsPackage(root.packageName?.toString())) {
-                    return root
+                if (matchedRoot == null) {
+                    val root = try { w.root } catch (_: Throwable) { null }
+                    if (root != null) {
+                        if (isSettingsPackage(root.packageName?.toString())) {
+                            matchedRoot = root
+                        } else {
+                            try { root.recycle() } catch (_: Throwable) {}
+                        }
+                    }
                 }
+                try { w.recycle() } catch (_: Throwable) {}
             }
+            if (matchedRoot != null) return matchedRoot
         }
         return null
     }
@@ -175,6 +189,9 @@ object CompatSettingsAutoScroller {
                 focusAndShowNode(existingMatch.node)
                 log("Target already visible on screen: ${existingMatch.type}")
                 pending = false
+                if (existingMatch.node !== initialRoot) {
+                    try { existingMatch.node.recycle() } catch (_: Throwable) {}
+                }
                 try { initialRoot.recycle() } catch (_: Throwable) {}
                 return
             }
@@ -197,6 +214,9 @@ object CompatSettingsAutoScroller {
                     focusAndShowNode(match.node)
                     log("Target found and focused at attempt $attempts: ${match.type}")
                     pending = false
+                    if (match.node !== currentRoot) {
+                        try { match.node.recycle() } catch (_: Throwable) {}
+                    }
                     try { currentRoot.recycle() } catch (_: Throwable) {}
                     return
                 }
@@ -228,6 +248,9 @@ object CompatSettingsAutoScroller {
             val finalMatch = findTarget(finalRoot)
             if (finalMatch != null) {
                 focusAndShowNode(finalMatch.node)
+                if (finalMatch.node !== finalRoot) {
+                    try { finalMatch.node.recycle() } catch (_: Throwable) {}
+                }
             } else {
                 val bottomNode = findBottomMostItem(finalRoot)
                 if (bottomNode != null) {
@@ -249,30 +272,43 @@ object CompatSettingsAutoScroller {
     }
 
     private fun focusAndShowNode(node: AccessibilityNodeInfo) {
+        var targetFocusNode: AccessibilityNodeInfo? = null
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)
             }
-            val targetFocusNode = findFocusableOrClickableParent(node) ?: node
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && targetFocusNode !== node) {
-                targetFocusNode.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)
+            targetFocusNode = findFocusableOrClickableParent(node)
+            val effectiveTarget = targetFocusNode ?: node
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && effectiveTarget !== node) {
+                effectiveTarget.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)
             }
-            targetFocusNode.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
-            if (targetFocusNode !== node) {
+            effectiveTarget.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+            if (effectiveTarget !== node) {
                 node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
             }
         } catch (e: Throwable) {
             Log.w(TAG, "focusAndShowNode failed", e)
+        } finally {
+            if (targetFocusNode != null && targetFocusNode !== node) {
+                try { targetFocusNode.recycle() } catch (_: Throwable) {}
+            }
         }
     }
 
     private fun findFocusableOrClickableParent(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        var curr = node
+        var curr: AccessibilityNodeInfo = node
         var count = 0
         while (count++ < 10) {
             if (curr.isFocusable || curr.isClickable) return curr
-            val parent = try { curr.parent } catch (_: Throwable) { null } ?: break
+            val parent = try { curr.parent } catch (_: Throwable) { null }
+            if (curr !== node) {
+                try { curr.recycle() } catch (_: Throwable) {}
+            }
+            if (parent == null) break
             curr = parent
+        }
+        if (curr !== node) {
+            try { curr.recycle() } catch (_: Throwable) {}
         }
         return null
     }
@@ -358,7 +394,12 @@ object CompatSettingsAutoScroller {
         for (i in 0 until node.childCount) {
             val child = try { node.getChild(i) } catch (_: Throwable) { null } ?: continue
             val match = searchTargetRecursive(child)
-            if (match != null) return match
+            if (match != null) {
+                if (match.node !== child) {
+                    try { child.recycle() } catch (_: Throwable) {}
+                }
+                return match
+            }
             try { child.recycle() } catch (_: Throwable) {}
         }
         return null
