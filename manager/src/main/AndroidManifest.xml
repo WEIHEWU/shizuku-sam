@@ -1,0 +1,420 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission
+        android:name="android.permission.WRITE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+    <!--
+    The watchdog's backstop alarm. Declared rather than assumed: an app targeting Android 14 or
+    later is not granted exact alarms by default, and this one asks only for the runtime-revocable
+    SCHEDULE_EXACT_ALARM rather than USE_EXACT_ALARM, which is reserved for apps that are an alarm
+    clock. Where it is not granted the backstop arms an inexact alarm instead, which still
+    survives the process being killed, so the permission changes the punctuality of the check and
+    not whether there is one.
+    -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Android 17 (SDK 37): local network access is gated behind these permissions;
+         required for mDNS discovery used by wireless ADB pairing and for the
+         privileged server to reach loopback. -->
+    <uses-permission android:name="android.permission.USE_LOOPBACK_INTERFACE" />
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <!-- Android 16 gates local-network discovery behind NEARBY_WIFI_DEVICES. -->
+    <uses-permission
+        android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="33" />
+    <!-- Needed to receive mDNS multicast for wireless ADB service discovery. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Permanent grants are confirmed with the device's own biometric or credential prompt. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.USE_FINGERPRINT" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- A local-only hotspot, used as the interface mDNS discovery needs when the
+         experimental wireless-debugging setting is on. Normal permission, granted at
+         install. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <!-- Whether the Wi-Fi client is on, which the forced start asks before and after its
+         hotspot. Normal permission, granted at install. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <uses-permission
+        android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
+
+    <uses-feature
+        android:name="android.hardware.touchscreen"
+        android:required="false" />
+
+    <permission-group
+        android:name="moe.shizuku.manager.permission-group.API"
+        android:description="@string/permission_group_description"
+        android:icon="@drawable/ic_system_icon"
+        android:label="@string/permission_group_label" />
+
+    <permission
+        android:name="moe.shizuku.manager.permission.MANAGER"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="moe.shizuku.manager.permission.MANAGER" />
+
+    <!-- Android 11+ package visibility: without this the app cannot see other apps'
+         launchers at all, so "does this app have a launcher entry" answered no for every
+         app and the whole list looked hidden. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
+    <permission
+        android:name="moe.shizuku.manager.permission.API_V23"
+        android:description="@string/permission_description"
+        android:icon="@drawable/ic_system_icon"
+        android:label="@string/permission_label"
+        android:permissionGroup="moe.shizuku.manager.permission-group.API"
+        android:protectionLevel="dangerous" />
+    <uses-permission
+        android:name="moe.shizuku.manager.permission.API_V23"
+        tools:node="remove" />
+
+    <permission
+        android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        android:protectionLevel="signature"
+        tools:node="remove" />
+    <uses-permission
+        android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        tools:node="remove" />
+
+    <queries>
+        <package android:name="moe.shizuku.privileged.api" />
+
+        <!-- Without this, Android 11+ hides every other app's accessibility service and the
+             manager would be a list of this app's own. -->
+        <intent>
+            <action android:name="android.accessibilityservice.AccessibilityService" />
+        </intent>
+    </queries>
+
+    <application
+        android:name=".ShizukuApplication"
+        android:allowBackup="true"
+        android:autoRevokePermissions="allowed"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:directBootAware="true"
+        android:enableOnBackInvokedCallback="true"
+        android:fullBackupContent="@xml/backup_descriptor"
+        android:icon="@drawable/ic_launcher"
+        android:label="@string/app_name"
+        android:localeConfig="@xml/locales_config"
+        android:roundIcon="@drawable/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/AppTheme"
+        tools:ignore="GoogleAppIndexingWarning"
+        tools:remove="android:appComponentFactory"
+        tools:targetApi="33">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".adb.AdbPairingTutorialActivity"
+            android:label="@string/adb_pairing" />
+        <activity
+            android:name=".starter.StarterActivity"
+            android:label="@string/starter" />
+        <activity
+            android:name=".authorization.RequestPermissionActivity"
+            android:directBootAware="true"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"
+            android:theme="@style/GrantPermissions">
+            <intent-filter>
+                <action android:name="${applicationId}.intent.action.REQUEST_PERMISSION" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".legacy.ShellRequestHandlerActivity"
+            android:directBootAware="true"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:theme="@style/GrantPermissions">
+            <intent-filter>
+                <action android:name="rikka.shizuku.intent.action.REQUEST_BINDER" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".legacy.LegacyIsNotSupportedActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:permission="moe.shizuku.manager.permission.API"
+            android:theme="@style/GrantPermissions">
+            <intent-filter>
+                <action android:name="${applicationId}.intent.action.REQUEST_AUTHORIZATION" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".adb.AdbPairingService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
+
+        <service
+            android:name=".maxhz.MaxHzService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Maintains user-configured refresh rate, battery protection, and standby guard rules in the background." />
+        </service>
+
+        <service
+            android:name=".maxhz.MaxHzAccessibilityService"
+            android:label="@string/accessibility_service_unified_label"
+            android:description="@string/accessibility_service_unified_description"
+            android:enabled="true"
+            android:exported="true"
+            android:directBootAware="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/maxhz_accessibility_service" />
+        </service>
+
+        <service
+            android:name=".maxhz.MaxHzFpsMonitorService"
+            android:enabled="true"
+            android:exported="false" />
+
+        <service
+            android:name=".maxhz.AotCompileService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <service
+            android:name=".maxhz.OutdoorModeTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_maxhz_sun_24"
+            android:label="@string/maxhz_tile_outdoor_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+            <meta-data
+                android:name="android.service.quicksettings.TILE_CATEGORY"
+                android:value="android.service.quicksettings.CATEGORY_DISPLAY" />
+        </service>
+
+        <service
+            android:name=".maxhz.GameModeTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_maxhz_speed_24"
+            android:label="@string/maxhz_tile_game_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+            <meta-data
+                android:name="android.service.quicksettings.TILE_CATEGORY"
+                android:value="android.service.quicksettings.CATEGORY_DISPLAY" />
+        </service>
+
+        <service
+            android:name=".service.WatchdogService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Many apps rely on this app's API service for core functionality.
+                    The API service can stop unexpectedly for various reasons (e.g., when connecting to Android Auto over USB).
+                    This prevents the other apps from functioning properly.
+                    The watchdog service would ensure the API is always available for the apps to use.
+                    The watchdog service uses minimal resources and battery. There is no constant polling; it only reacts when the API service stops unexpectedly.
+                    The watchdog service is opt-in and toggleable via settings, so users can choose to disable it at any time if not desired." />
+        </service>
+
+        <!-- The start that is made before the first unlock after a restart. WorkManager cannot run
+             then (its database is in credential-encrypted storage), so the same start is made here:
+             direct-boot aware so that the system can run it from LOCKED_BOOT_COMPLETED, and a
+             foreground service because the local-only hotspot it may need is gated on that. -->
+        <service
+            android:name=".service.LockedBootStartService"
+            android:directBootAware="true"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="The user can configure the app to start the Shizuku API server automatically when the device boots.
+                    After a restart the device stays locked until the user types their PIN, which can take a minute or more,
+                    and many apps that rely on the API service are waiting for it in the meantime.
+                    This service makes the same start the background worker would make, but without the worker,
+                    which cannot run until the first unlock. It connects to the device's own debugging port, runs once,
+                    and stops itself as soon as the start has finished or failed.
+                    It shows the start's ongoing notification for as long as it runs, and does nothing otherwise." />
+        </service>
+
+        <!-- WorkManager promotes the start worker to a foreground service when it has to
+             wait for the device to be unlocked, so the authorization prompt is there the
+             moment it is. A foreground service needs a declared type, and the library's
+             own declaration has none: without this the start fails on Android 14+ with
+             MissingForegroundServiceTypeException, which is exactly the boot start while
+             the screen is locked. The permission for the type is declared above. -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="specialUse"
+            tools:node="merge">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="The user can configure the app to start the Shizuku API server in the background.
+                    User interaction may be required to authorize starting the server.
+                    This requires the user to unlock their device if it is locked.
+                    If the user does not unlock their device for several hours while connected to Wi-Fi,
+                    WorkManager's retry backoff policy may result in a significant delay between retries.
+                    Many users of this feature expect the server to start as soon as possible.
+                    Because of this, the worker is promoted to a foreground service, so that the user
+                    receives the authorization prompt immediately after an unlock.
+                    The foreground service only registers a dynamic broadcast receiver to detect the
+                    device unlock. It uses minimal battery and device resources." />
+        </service>
+
+        <receiver
+            android:name=".receiver.BinderRequestReceiver"
+            android:directBootAware="true"
+            android:enabled="true"
+            android:exported="true"
+            tools:ignore="ExportedReceiver">
+            <intent-filter>
+                <action android:name="rikka.shizuku.intent.action.REQUEST_BINDER" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".receiver.BootCompleteReceiver"
+            android:directBootAware="true"
+            android:enabled="false"
+            android:exported="true">
+            <!-- Apart from BOOT_COMPLETED so that only this one carries a priority. The boot
+                 broadcasts go to receivers in priority order, and the locked one is where the start
+                 begins now: being earlier in that order is earlier by however long the receivers
+                 ahead of it take. How much that is cannot be known without a device; the log line
+                 "Process started, +X s since boot" measures it. -->
+            <intent-filter android:priority="999">
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".receiver.ManualStartReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="${applicationId}.START" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".receiver.ManualStopReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="${applicationId}.STOP" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".receiver.WatchdogToggleReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="${applicationId}.WATCHDOG_TOGGLE" />
+                <action android:name="${applicationId}.WATCHDOG_ON" />
+                <action android:name="${applicationId}.WATCHDOG_OFF" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".receiver.WatchdogStatusReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="${applicationId}.WATCHDOG_STATUS" />
+            </intent-filter>
+        </receiver>
+
+        <!-- The watchdog's backstop: an alarm the platform holds on the app's behalf, delivered
+             by system_server so that it arrives even when this app's process has been killed or
+             frozen. Not exported - the only thing that is ever meant to fire it is this app's own
+             PendingIntent. -->
+        <receiver
+            android:name=".receiver.WatchdogAlarmReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
+        <receiver android:name=".receiver.NotifAttemptReceiver" />
+        <receiver android:name=".receiver.NotifCancelReceiver" />
+        <receiver android:name=".receiver.NotifRestoreReceiver" />
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+        <provider
+            android:name=".ShizukuManagerProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:directBootAware="true"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+    </application>
+
+</manifest>
