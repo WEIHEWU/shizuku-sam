@@ -13,7 +13,7 @@
 
 ## 📌 项目定位
 
-**Shizuku Sam (`v14.0.43-next`)** 以干净的上游 **[Shizuku-Next](https://github.com/rushiranpise/Shizuku-Next)** 为唯一底座重新构建：
+**Shizuku Sam (`v14.0.44-next`)** 以干净的上游 **[Shizuku-Next](https://github.com/rushiranpise/Shizuku-Next)** 为唯一底座重新构建：
 
 - **上游核心启动与保活链路零侵入**：完整保留上游原生无线调试发现（`AdbMdns` / `AdbStarter` / `AdbStartWorker`）、锁屏/开机自启（`BootCompleteReceiver` / `LockedBootStartService`）、看门狗保活（`WatchdogService`）与断网重连逻辑，核心目录保持 0 行侵入，重启与保活稳定性与上游完全一致。
 - **彻底物理精简（Release 约 3.6 MB）**：完全物理移除上游 `Modules`、`Labs`、隐身模式、自动关闭 USB 调试、重复的配对无障碍服务、TV/Watch 残留组件与无用权限/资源，仅保留 `arm64-v8a` / `armeabi-v7a` 双架构。
@@ -56,7 +56,7 @@
 
 ### 5. `设置` · 启动保活、外观与轻量化应用内更新
 - **精简 3 项「默认启动方式」**：收口为 **无线调试 (`WIRELESS`) / Root (`ROOT`) / USB (`USB`)** 三项（自动静默迁移旧版残留配置），与首页实时同步。**开启「开机自启」时，建议将默认启动方式明确设为「无线调试」或「Root」**。
-- **原生保活配置**：开机自启、Watchdog 看门狗守护、等待 Wi-Fi、强制无线调试、TCP 模式与端口持久化等 100% 直连 `Shizuku-Next` 原生 API。
+- **原生保活与锁屏自愈配置**：开机自启、Watchdog 看门狗守护（支持 TCP 模式 `127.0.0.1:5555` 进程内静默秒拉、息屏防熔断与解锁自动清熔断自愈，并配合无障碍服务与前台 `MainActivity` 双路兜底）、**后台进程（停用子进程限制 `PhantomProcessKiller`）**、等待 Wi-Fi（兼容无外网局域网 Wi-Fi 与计费手机热点）、强制无线调试、TCP 模式与端口持久化。
 - **外观与三语切换**：支持浅色 / 深色 / 跟随系统、纯黑 AMOLED 主题、系统动态取色（Material You）与自定义强调色，支持简体中文 / 繁體中文 / English 即时切换。
 - **轻量化 GitHub Release 检查更新**：零第三方网络大库（纯原生 `HttpURLConnection` + `org.json` + 系统 `DownloadManager` + `FileProvider`），自动过滤手表端安装包（防串包），支持手动检查更新、启动静默检查（24 小时节流）、更新日志预览与一键应用内下载安装。
 
@@ -66,7 +66,7 @@
 
 | 分支 | 适用设备与定位 |
 | :--- | :--- |
-| **`main`** | **三星手机版（当前主分支）** — 基于 `Shizuku-Next` 底座的手机端 `v14.0.43-next` 发行版 |
+| **`main`** | **三星手机版（当前主分支）** — 基于 `Shizuku-Next` 底座的手机端 `v14.0.44-next` 发行版 |
 | **`watch`** | **Wear OS 手表版** — 专为 Galaxy Watch 等 Wear OS 设备定制的独立分支 |
 | **`legacy-v13`** | **旧版历史归档** — 旧版 `v13.8.x` 代码完整备份 |
 
@@ -75,12 +75,12 @@
 ## 🔄 升级与安装说明
 
 - **包名**：`moe.shizuku.privileged.api`
-- **版本号**：`v14.0.43-next` (`versionCode = 140043`)
+- **版本号**：`v14.0.44-next` (`versionCode = 140044`)
 - **APK 体积**：约 **3.6 MB**
 - **签名证书 SHA-256**：`b286c0089231030f28025e44de1e019f8969dbc9859191949ce331c4902c35c2`
-- **无缝覆盖升级**：与旧版 `v13.8.x` 保持完全一致的包名与签名密钥，且 `versionCode`（`140043` > `130854`）严格递增，可直接覆盖安装保留原有配置与授权数据：
+- **无缝覆盖升级**：与旧版 `v13.8.x` 保持完全一致的包名与签名密钥，且 `versionCode`（`140044` > `130854`）严格递增，可直接覆盖安装保留原有配置与授权数据：
   ```bash
-  adb install -r releases/Shizuku-Sam-v14.0.43-next.apk
+  adb install -r releases/Shizuku-Sam-v14.0.44-next.apk
   ```
 
 ---

@@ -1,5 +1,6 @@
 package moe.shizuku.manager.service
 
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -12,6 +13,7 @@ import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -25,6 +27,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import moe.shizuku.manager.R
 import moe.shizuku.manager.MainActivity
@@ -32,6 +35,7 @@ import moe.shizuku.manager.ShizukuSettings
 import moe.shizuku.manager.adb.AdbStarter
 import moe.shizuku.manager.ktx.ensureWorkManager
 import moe.shizuku.manager.ktx.isUserUnlockedCompat
+import moe.shizuku.manager.ktx.registerNotExportedReceiver
 import moe.shizuku.manager.receiver.ShizukuReceiverStarter
 import moe.shizuku.manager.receiver.StartNowDecision
 import moe.shizuku.manager.receiver.decideStartNow
@@ -46,6 +50,7 @@ import moe.shizuku.manager.utils.EnvironmentUtils
 import moe.shizuku.manager.utils.SettingsPage
 import moe.shizuku.manager.utils.ShizukuStateMachine
 import moe.shizuku.manager.utils.createChannelCompat
+import rikka.shizuku.Shizuku
 import java.util.concurrent.atomic.AtomicBoolean
 import moe.shizuku.manager.utils.Diag
 
@@ -132,15 +137,44 @@ class WatchdogService : Service() {
      */
     private val screenOnReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action != Intent.ACTION_USER_PRESENT) return
-            if (pendingRestart) {
-                Diag.debug(TAG, "Screen unlocked with pending restart retrying now")
-                attemptRestart()
+            val action = intent.action
+            if (!shouldHandleUnlockAction(action, isKeyguardLocked(applicationContext))) return
+            if (ShizukuSettings.getManuallyStopped()) return
+            handleUnlockOrForegroundTrigger(
+                reason = if (action == Intent.ACTION_USER_PRESENT) "user-present" else "screen-on-unlocked",
+                resetBreakerOnTrigger = true
+            )
+        }
+    }
+
+    internal fun handleUnlockOrForegroundTrigger(reason: String, resetBreakerOnTrigger: Boolean) {
+        if (ShizukuSettings.getManuallyStopped()) return
+        val now = SystemClock.elapsedRealtime()
+        val debounced = synchronized(unlockDebounceLock) {
+            if (isWithinDebounceWindow(now, lastUnlockSignalAt, UNLOCK_DEBOUNCE_MS)) {
+                true
             } else {
-                // Self-heal on unlock: catches deaths whose CRASHED transition was
-                // never observed (e.g. the manager process was dead at the time).
-                checkServerAndRestartIfDead()
+                lastUnlockSignalAt = now
+                false
             }
+        }
+        if (debounced) {
+            Diag.debug(TAG, "Unlock/foreground self-heal ($reason) debounced")
+            return
+        }
+        if (resetBreakerOnTrigger) {
+            if (breaker.open) {
+                Diag.info(TAG, "Resetting circuit breaker on $reason")
+            }
+            resetBreaker()
+        }
+        if (pendingRestart) {
+            Diag.debug(TAG, "Screen unlocked with pending restart ($reason) retrying now")
+            attemptRestart()
+        } else {
+            // Self-heal on unlock: catches deaths whose CRASHED transition was
+            // never observed (e.g. the manager process was dead at the time).
+            checkServerAndRestartIfDead(skipGraceDelay = true)
         }
     }
 
@@ -171,11 +205,13 @@ class WatchdogService : Service() {
      * user stopped it on purpose (manual stop sets the suppression flag; any start
      * request or a confirmed RUNNING state clears it).
      */
-    private fun checkServerAndRestartIfDead() {
+    private fun checkServerAndRestartIfDead(skipGraceDelay: Boolean = false) {
         serviceScope.launch {
             // Grace period so a sticky binder delivered right after process start
             // can flip the state to RUNNING before we probe it.
-            delay(BINDER_GRACE_MS)
+            if (!skipGraceDelay) {
+                delay(BINDER_GRACE_MS)
+            }
             if (ShizukuSettings.getManuallyStopped()) return@launch
             // With start on boot off and a server that has not run in this boot, "not running"
             // is not a crash: it is the state the user chose for a reboot. Wait for a start to
@@ -234,6 +270,29 @@ class WatchdogService : Service() {
                 if (!ShizukuSettings.isWatchdogStartAllowed()) continue
                 // The local answer first because it is free; the probe below asks the binder.
                 if (ShizukuStateMachine.isRunning()) continue
+                val lockedOrOff = isScreenLockedOrOff(applicationContext)
+                if (lockedOrOff) {
+                    val startMethod = ShizukuSettings.getStartMethod()
+                    val candidatePort = resolveCandidateTcpPort()
+                    val directTcpListening = shouldAttemptDirectTcp(
+                        startMethod,
+                        ShizukuSettings.getTcpMode(),
+                        candidatePort
+                    ) && withContext(Dispatchers.IO) { AdbStarter.isPortListening(candidatePort) }
+                    if (shouldDeferRestartWhileScreenLockedOrOff(
+                            lockedOrOff,
+                            startMethod,
+                            directTcpListening
+                        )
+                    ) {
+                        pendingRestart = true
+                        Diag.debug(
+                            TAG,
+                            "Recovery poll paused while screen is off/locked without a live local TCP port"
+                        )
+                        continue
+                    }
+                }
                 checkServerAndRestartIfDead()
             }
         }
@@ -304,7 +363,7 @@ class WatchdogService : Service() {
         // receiver's start and this one arrive within seconds of each other, and the second one
         // replacing the first is what put two starters on the phone, the later one killing the
         // earlier one's server. A start still inside its STARTING grace counts the same.
-        if (AdbStartRun.startInProgress()) {
+        if (AdbStartRun.startInProgress() || directTcpInFlight.get()) {
             Diag.debug(TAG, "Restart attempt skipped: a start is already in flight")
             pendingRestart = true
             return
@@ -332,41 +391,72 @@ class WatchdogService : Service() {
 
             RestartClaim.Outcome.TAKEN -> Unit
         }
-        lastRestartAt = now
-        recordAttempt(now)
-
-        // Cancel any prior WorkManager attempt so we don't inherit exponential backoff.
-        //
-        // Nothing from here to the launch may throw: the claim above is released by the launch's
-        // own finally, so anything that failed in between left it held forever. Asking for
-        // WorkManager in a process that started before the first unlock is exactly such a
-        // failure, and it was the one that did it.
-        if (applicationContext.ensureWorkManager()) {
-            runCatching {
-                WorkManager.getInstance(applicationContext)
-                    .cancelUniqueWork(AdbStartWorker.UNIQUE_WORK_NAME)
-            }.onFailure { Diag.warn(TAG, "Could not cancel the queued start", it) }
-        } else {
-            Diag.warn(TAG, "No WorkManager to cancel a queued start with; restarting anyway")
-        }
 
         serviceScope.launch {
+            var deferredWhileLocked = false
             try {
-                val tcpPort = EnvironmentUtils.getAdbTcpPort()
-                val usbMethod =
-                    ShizukuSettings.getStartMethod() == ShizukuSettings.StartMethod.USB
-                if (usbMethod && tcpPort > 0 && EnvironmentUtils.isUsbDebuggingEnabled()) {
-                    // Direct TCP restart for the USB method fastest path, no mDNS
-                    // needed. A wireless setup must restart over TLS below: taking the
-                    // classic port here is what made a wireless setup come back
-                    // reporting itself as USB debugging after a crash.
-                    pendingRestart = false
-                    AdbStarter.startAdb(applicationContext, tcpPort)
-                    Starter.waitForBinder()
-                    AdbStarter.logStartedPids(tcpPort)
+                val startMethod = ShizukuSettings.getStartMethod()
+                val tcpPort = resolveCandidateTcpPort()
+                val directTcpEligible = shouldAttemptDirectTcp(
+                    startMethod,
+                    ShizukuSettings.getTcpMode(),
+                    tcpPort
+                )
+                val tcpPortListening = directTcpEligible &&
+                    withContext(Dispatchers.IO) { AdbStarter.isPortListening(tcpPort) }
+
+                val lockedOrOff = isScreenLockedOrOff(applicationContext)
+                if (shouldDeferRestartWhileScreenLockedOrOff(
+                        lockedOrOff,
+                        startMethod,
+                        tcpPortListening
+                    )
+                ) {
+                    deferredWhileLocked = true
+                    pendingRestart = true
+                    Diag.info(
+                        TAG,
+                        "Restart deferred while screen is off/locked without a live local TCP port; waiting for unlock"
+                    )
+                    return@launch
+                }
+
+                val attemptAt = SystemClock.elapsedRealtime()
+                lastRestartAt = attemptAt
+                recordAttempt(attemptAt)
+
+                // Cancel any prior WorkManager attempt so we don't inherit exponential backoff.
+                if (applicationContext.ensureWorkManager()) {
+                    runCatching {
+                        WorkManager.getInstance(applicationContext)
+                            .cancelUniqueWork(AdbStartWorker.UNIQUE_WORK_NAME)
+                    }.onFailure { Diag.warn(TAG, "Could not cancel the queued start", it) }
                 } else {
-                    // mDNS-based restart via WorkManager. Mark pending so the
-                    // screen-on receiver can retry if this attempt fails.
+                    Diag.warn(TAG, "No WorkManager to cancel a queued start with; restarting anyway")
+                }
+
+                if (tcpPortListening) {
+                    if (directTcpInFlight.compareAndSet(false, true)) {
+                        try {
+                            // Direct loopback TCP fast-revival on 127.0.0.1:<tcpPort>:
+                            // works for both USB and WIRELESS+tcpMode without Wi-Fi, mDNS,
+                            // WorkManager, or background FGS promotion.
+                            pendingRestart = false
+                            Diag.info(TAG, "Direct loopback TCP restart on 127.0.0.1:$tcpPort")
+                            AdbStarter.startAdb(applicationContext, tcpPort)
+                            Starter.waitForBinder()
+                            AdbStarter.logStartedPids(tcpPort)
+                        } finally {
+                            directTcpInFlight.set(false)
+                        }
+                    } else {
+                        Diag.debug(TAG, "Direct loopback TCP restart already in flight; skipping duplicate")
+                        pendingRestart = true
+                        return@launch
+                    }
+                } else {
+                    // mDNS-based / Root / System restart via ShizukuReceiverStarter. Mark pending
+                    // so the unlock receiver can retry if this attempt fails.
                     pendingRestart = true
                     ShizukuReceiverStarter.start(
                         applicationContext,
@@ -389,6 +479,8 @@ class WatchdogService : Service() {
             } finally {
                 restartClaim.release()
             }
+
+            if (deferredWhileLocked) return@launch
 
             // A start reports success as soon as the binder appears, and the interesting case
             // is the one that appears and then goes away again, so the restart is checked
@@ -458,6 +550,7 @@ class WatchdogService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         isRunning.set(true)
         sendWatchdogChangedBroadcast(applicationContext, true)
         // The state it starts in is worth a line: a watchdog that came up after the server
@@ -470,8 +563,12 @@ class WatchdogService : Service() {
         (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
             .cancel(NOTIFICATION_ID_NOT_RUNNING)
         ShizukuStateMachine.addListener(stateListener)
-        registerReceiver(screenOnReceiver, IntentFilter(Intent.ACTION_USER_PRESENT))
-        registerReceiver(shutdownReceiver, IntentFilter(Intent.ACTION_SHUTDOWN))
+        val screenFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
+        registerNotExportedReceiver(screenOnReceiver, screenFilter)
+        registerNotExportedReceiver(shutdownReceiver, IntentFilter(Intent.ACTION_SHUTDOWN))
         startRecoveryLoop()
     }
 
@@ -522,6 +619,9 @@ class WatchdogService : Service() {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) {
+            activeInstance = null
+        }
         serviceScope.cancel()
         pendingRestart = false
         ShizukuStateMachine.removeListener(stateListener)
@@ -721,6 +821,7 @@ class WatchdogService : Service() {
 
         /** Two restarts within this are the same outage, not two. */
         private const val RESTART_COOLDOWN_MS = 15_000L
+        private const val UNLOCK_DEBOUNCE_MS = 450L
 
         /**
          * How long a restart may be marked in flight before it is taken to have been abandoned.
@@ -772,6 +873,110 @@ class WatchdogService : Service() {
         const val EXTRA_WATCHDOG_STATUS = "status"
 
         private val isRunning = AtomicBoolean(false)
+        @Volatile
+        private var activeInstance: WatchdogService? = null
+        private val directTcpInFlight = AtomicBoolean(false)
+        private val unlockDebounceLock = Any()
+        @Volatile
+        private var lastUnlockSignalAt = 0L
+        private val externalScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        private fun isKeyguardLocked(context: Context): Boolean {
+            val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+            return km?.isKeyguardLocked ?: false
+        }
+
+        private fun isScreenLockedOrOff(context: Context): Boolean {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            val interactive = pm?.isInteractive ?: true
+            return !interactive || isKeyguardLocked(context)
+        }
+
+        internal fun resolveCandidateTcpPort(): Int {
+            val propPort = EnvironmentUtils.getAdbTcpPort()
+            if (propPort > 0) return propPort
+            return if (ShizukuSettings.getTcpMode()) ShizukuSettings.getTcpPort() else -1
+        }
+
+        /**
+         * Attempts a silent in-process loopback revival over `127.0.0.1:<tcpPort>` without
+         * touching WorkManager, Wi-Fi checks, or background FGS promotion.
+         *
+         * Protected by [directTcpInFlight] so [WatchdogService], `MaxHzAccessibilityService`,
+         * and `MainActivity` never collide.
+         */
+        suspend fun tryDirectTcpRevival(context: Context, reason: String): Boolean {
+            val app = context.applicationContext
+            if (WatchdogGuard.isShuttingDown() ||
+                WatchdogGuard.isExpectingDeath() ||
+                ShizukuSettings.getManuallyStopped() ||
+                !ShizukuSettings.isWatchdogStartAllowed()
+            ) {
+                return false
+            }
+            if (!app.isUserUnlockedCompat()) return false
+            if (AdbStartRun.startInProgress()) return false
+            val startMethod = ShizukuSettings.getStartMethod()
+            val tcpPort = resolveCandidateTcpPort()
+            if (!shouldAttemptDirectTcp(startMethod, ShizukuSettings.getTcpMode(), tcpPort)) {
+                return false
+            }
+            return withContext(Dispatchers.IO) {
+                if (runCatching { Shizuku.pingBinder() }.getOrDefault(false)) return@withContext true
+                if (!AdbStarter.isPortListening(tcpPort)) return@withContext false
+                if (!directTcpInFlight.compareAndSet(false, true)) return@withContext false
+                try {
+                    if (runCatching { Shizuku.pingBinder() }.getOrDefault(false)) return@withContext true
+                    Diag.info(TAG, "Direct loopback TCP revival ($reason) on 127.0.0.1:$tcpPort")
+                    AdbStarter.startAdb(app, tcpPort)
+                    Starter.waitForBinder()
+                    AdbStarter.logStartedPids(tcpPort)
+                    ShizukuStateMachine.update() == ShizukuStateMachine.State.RUNNING
+                } catch (e: Exception) {
+                    Diag.warn(TAG, "Direct loopback TCP revival ($reason) on port $tcpPort failed", e)
+                    ShizukuStateMachine.markStartFailed()
+                    false
+                } finally {
+                    directTcpInFlight.set(false)
+                }
+            }
+        }
+
+        /**
+         * Shared fallback trigger called by FGS-exempt components (`MaxHzAccessibilityService` on
+         * `ACTION_USER_PRESENT` and foreground `MainActivity.onStart()`).
+         *
+         * Revives [WatchdogService] if it was killed (e.g. by Samsung Freecess), clears any
+         * screen-off circuit breaker on unlock, and performs a shared-lock direct `5555` loopback
+         * fast-revival when the binder is dead.
+         */
+        @JvmStatic
+        fun onExternalSelfHealTrigger(
+            context: Context,
+            reason: String,
+            resetBreakerOnTrigger: Boolean = true
+        ) {
+            val app = context.applicationContext
+            if (!ShizukuSettings.getWatchdog() || ShizukuSettings.getManuallyStopped()) return
+            if (!app.isUserUnlockedCompat()) return
+
+            val runningService = activeInstance
+            if (runningService != null) {
+                runningService.handleUnlockOrForegroundTrigger(reason, resetBreakerOnTrigger)
+                return
+            }
+
+            // WatchdogService was killed: revive it from this FGS-exempt caller, and in parallel
+            // fast-revive over 127.0.0.1:<tcpPort> if the binder is already dead so the user does
+            // not wait on the 3s binder grace delay.
+            runCatching { start(app) }
+            if (!ShizukuSettings.isWatchdogStartAllowed()) return
+            externalScope.launch {
+                if (!runCatching { Shizuku.pingBinder() }.getOrDefault(false)) {
+                    tryDirectTcpRevival(app, reason)
+                }
+            }
+        }
 
         // Broadcast so automation apps (e.g. MacroDroid/Tasker) can react to
         // the watchdog being enabled or disabled.
@@ -840,3 +1045,64 @@ class WatchdogService : Service() {
         fun isRunning(): Boolean = isRunning.get()
     }
 }
+
+/**
+ * Whether Watchdog may attempt direct loopback TCP fast-revival (`127.0.0.1:<port>`) without
+ * going through WorkManager / mDNS / Wi-Fi checks.
+ *
+ * Allowed for ADB start methods (`USB`, `WIRELESS`, `WIRELESS_NO_NETWORK`) when either the method
+ * is `USB` or `tcpMode` is enabled and a valid port number is known. Root and System methods are
+ * excluded so Watchdog never downgrades a Root/System server to ADB uid 2000.
+ */
+internal fun shouldAttemptDirectTcp(
+    @ShizukuSettings.StartMethod startMethod: Int,
+    tcpMode: Boolean,
+    tcpPort: Int
+): Boolean {
+    if (tcpPort <= 0) return false
+    return when (startMethod) {
+        ShizukuSettings.StartMethod.USB -> true
+        ShizukuSettings.StartMethod.WIRELESS,
+        ShizukuSettings.StartMethod.WIRELESS_NO_NETWORK -> tcpMode
+        else -> false
+    }
+}
+
+/**
+ * Whether Watchdog should defer a restart while the screen is off or locked instead of burning
+ * [StartCircuitBreaker] attempts on wireless mDNS discovery that cannot succeed with screen off.
+ *
+ * Root starts and live direct loopback TCP (`127.0.0.1:5555`) starts work reliably while locked,
+ * so they are never deferred.
+ */
+internal fun shouldDeferRestartWhileScreenLockedOrOff(
+    screenLockedOrOff: Boolean,
+    @ShizukuSettings.StartMethod startMethod: Int,
+    directTcpListening: Boolean
+): Boolean {
+    if (!screenLockedOrOff) return false
+    if (startMethod == ShizukuSettings.StartMethod.ROOT) return false
+    return !directTcpListening
+}
+
+/**
+ * Whether an unlock / screen-on broadcast should trigger Watchdog self-heal.
+ *
+ * `ACTION_USER_PRESENT` always represents a completed unlock; `ACTION_SCREEN_ON` only triggers
+ * when the keyguard is already unlocked.
+ */
+internal fun shouldHandleUnlockAction(
+    action: String?,
+    keyguardLocked: Boolean
+): Boolean = when (action) {
+    Intent.ACTION_USER_PRESENT -> true
+    Intent.ACTION_SCREEN_ON -> !keyguardLocked
+    else -> false
+}
+
+/** Whether a new unlock signal falls inside the short debounce window after the previous one. */
+internal fun isWithinDebounceWindow(
+    nowMs: Long,
+    lastEventMs: Long,
+    debounceMs: Long
+): Boolean = lastEventMs > 0L && nowMs >= lastEventMs && (nowMs - lastEventMs) < debounceMs

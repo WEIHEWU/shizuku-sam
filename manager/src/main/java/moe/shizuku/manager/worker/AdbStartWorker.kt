@@ -3,6 +3,8 @@ package moe.shizuku.manager.worker
 import android.app.Notification
 import android.content.Context
 import android.content.pm.ServiceInfo
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
 import androidx.work.*
 import java.util.concurrent.TimeUnit
@@ -125,8 +127,17 @@ class AdbStartWorker(context: Context, params: WorkerParameters) :
                 ShizukuSettings.getTcpMode(),
                 ShizukuSettings.getForceWirelessDebugging()
             )
-            if (needsNetwork && !immediate)
-                cb.setRequiredNetworkType(NetworkType.UNMETERED)
+            if (needsNetwork && !immediate && !EnvironmentUtils.isWifiConnected()) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val networkRequest = NetworkRequest.Builder()
+                        .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                        .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                        .build()
+                    cb.setRequiredNetworkRequest(networkRequest, NetworkType.UNMETERED)
+                } else {
+                    cb.setRequiredNetworkType(NetworkType.UNMETERED)
+                }
+            }
             val constraints = cb.build()
 
             val inputData = workDataOf(

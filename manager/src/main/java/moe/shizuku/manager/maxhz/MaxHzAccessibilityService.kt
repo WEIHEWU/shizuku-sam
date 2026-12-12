@@ -2,8 +2,11 @@ package moe.shizuku.manager.maxhz
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.SystemClock
 import android.view.inputmethod.InputMethodManager
 import android.os.PowerManager
@@ -17,6 +20,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import moe.shizuku.manager.ShizukuSettings
+import moe.shizuku.manager.ktx.registerNotExportedReceiver
+import moe.shizuku.manager.service.WatchdogService
 import moe.shizuku.manager.utils.AccessibilityHelper
 
 class MaxHzAccessibilityService : AccessibilityService() {
@@ -78,6 +84,32 @@ class MaxHzAccessibilityService : AccessibilityService() {
     private var inputMethodCacheAt = 0L
     private var cachedDefaultInputMethodPackage: String? = null
     private var cachedEnabledInputMethodPackages: Set<String> = emptySet()
+    private var unlockReceiverRegistered = false
+    private val unlockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != Intent.ACTION_USER_PRESENT) return
+            if (!ShizukuSettings.getWatchdog() || ShizukuSettings.getManuallyStopped()) return
+            WatchdogService.onExternalSelfHealTrigger(
+                applicationContext,
+                reason = "accessibility-user-present",
+                resetBreakerOnTrigger = true
+            )
+        }
+    }
+
+    private fun registerUnlockReceiver() {
+        if (unlockReceiverRegistered) return
+        runCatching {
+            registerNotExportedReceiver(unlockReceiver, IntentFilter(Intent.ACTION_USER_PRESENT))
+            unlockReceiverRegistered = true
+        }
+    }
+
+    private fun unregisterUnlockReceiver() {
+        if (!unlockReceiverRegistered) return
+        unlockReceiverRegistered = false
+        runCatching { unregisterReceiver(unlockReceiver) }
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -86,6 +118,7 @@ class MaxHzAccessibilityService : AccessibilityService() {
         cachedEnabledState = true
         lastCheckTime = SystemClock.uptimeMillis()
         AccessibilityHelper.onServiceConnected(this)
+        registerUnlockReceiver()
         activeGameAutoPackage = MaxHzPrefs.gameAutoActivePackage(this)
         if (activeGameAutoPackage != null) {
             lastAppliedGameAutoTarget = "$GAME_AUTO_TARGET_ENTRY:${MaxHzPrefs.gameAutoActiveProfile(this)}"
@@ -179,12 +212,14 @@ class MaxHzAccessibilityService : AccessibilityService() {
         cachedEnabledState = false
         lastCheckTime = SystemClock.uptimeMillis()
         CompatSettingsAutoScroller.cancel()
+        unregisterUnlockReceiver()
         scope.cancel()
         AccessibilityHelper.onServiceUnboundOrDied(applicationContext, manualDisableLikely)
         super.onDestroy()
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
+        unregisterUnlockReceiver()
         synchronized(gameAutoStateLock) {
             pendingPackage = null
             pendingGameAutoTarget = null

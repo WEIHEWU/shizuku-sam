@@ -62,6 +62,7 @@ import moe.shizuku.manager.maxhz.SectionHeader
 import moe.shizuku.manager.maxhz.SwitchItemRow
 import moe.shizuku.manager.receiver.ShizukuReceiverStarter
 import moe.shizuku.manager.start.AdbPortPersistence
+import moe.shizuku.manager.start.PhantomProcessKiller
 import moe.shizuku.manager.start.StartMethodGuard
 import moe.shizuku.manager.start.applyAdbWithoutDeveloperOptions
 import moe.shizuku.manager.start.canWriteSecureSettings
@@ -145,7 +146,20 @@ fun SettingsScreen(
     var startOnBoot by remember { mutableStateOf(ShizukuSettings.getStartOnBoot(context)) }
     var watchdog by remember { mutableStateOf(ShizukuSettings.getWatchdog()) }
     var autoDisableWireless by remember { mutableStateOf(ShizukuSettings.getAutoDisableWirelessDebugging()) }
-    var startMethod by remember { mutableStateOf(migrateStartMethodIfNeeded()) }
+    var fotaAgentInstalled by remember { mutableStateOf(isFotaAgentInstalled(context)) }
+    var startMethod by remember { mutableStateOf(migrateStartMethodIfNeeded(context)) }
+    var systemStartMethod by remember {
+        mutableStateOf(
+            if (fotaAgentInstalled &&
+                !ShizukuSettings.getPreferences().contains(ShizukuSettings.Keys.KEY_SYSTEM_START_METHOD)
+            ) {
+                ShizukuSettings.setSystemStartMethod(ShizukuSettings.SYSTEM_START_EXPLOIT)
+                ShizukuSettings.SYSTEM_START_EXPLOIT
+            } else {
+                ShizukuSettings.getSystemStartMethod()
+            }
+        )
+    }
     val wirelessSupported = remember { StartMethodGuard.supportsWirelessDebugging() }
     var waitForWifi by remember { mutableStateOf(ShizukuSettings.getWaitForWifi()) }
     var forceWireless by remember { mutableStateOf(ShizukuSettings.getForceWirelessDebugging()) }
@@ -216,15 +230,16 @@ fun SettingsScreen(
     var requireGrantAuthentication by remember { mutableStateOf(ShizukuSettings.getRequireGrantAuthentication()) }
     var adbWithoutDeveloperOptions by remember { mutableStateOf(ShizukuSettings.getAdbWithoutDeveloperOptions()) }
     var writeSecureSettings by remember { mutableStateOf(context.canWriteSecureSettings()) }
+    var phantomDisabled by remember { mutableStateOf(false) }
+    var phantomUpdating by remember { mutableStateOf(false) }
     var rootAvailable by remember { mutableStateOf(false) }
 
-    val canPersistAdbPort = remember(startMethod) {
+    val canPersistAdbPort = remember(startMethod, fotaAgentInstalled) {
         val running = ShizukuSettings.getRunningStartMethod()
-        val agent = runCatching { context.packageManager.getPackageInfo(FOTA_AGENT_PACKAGE, 0) }.isSuccess
         startMethod == ShizukuSettings.StartMethod.ROOT ||
             running == ShizukuSettings.StartMethod.ROOT ||
             running == ShizukuSettings.StartMethod.SYSTEM ||
-            agent
+            fotaAgentInstalled
     }
 
     // 分组说明展开状态
@@ -243,6 +258,7 @@ fun SettingsScreen(
     var customAccentDraft by remember { mutableStateOf(accentColor) }
     var paletteDialog by remember { mutableStateOf(false) }
     var startMethodDialog by remember { mutableStateOf(false) }
+    var systemStartDialog by remember { mutableStateOf(false) }
     var tcpPortDialog by remember { mutableStateOf(false) }
     var closeTcpDialog by remember { mutableStateOf(false) }
     var restartAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -281,10 +297,13 @@ fun SettingsScreen(
         val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             when (key) {
                 ShizukuSettings.Keys.KEY_START_METHOD -> {
-                    startMethod = migrateStartMethodIfNeeded()
+                    startMethod = migrateStartMethodIfNeeded(context)
                 }
                 ShizukuSettings.Keys.KEY_FORCE_WIRELESS_DEBUGGING -> {
                     forceWireless = ShizukuSettings.getForceWirelessDebugging()
+                }
+                ShizukuSettings.Keys.KEY_SYSTEM_START_METHOD -> {
+                    systemStartMethod = ShizukuSettings.getSystemStartMethod()
                 }
             }
         }
@@ -296,14 +315,28 @@ fun SettingsScreen(
         AppLocale.reconcile(context)
         language = ShizukuSettings.getLanguageTag()
         writeSecureSettings = context.canWriteSecureSettings()
-        startMethod = migrateStartMethodIfNeeded()
+        fotaAgentInstalled = isFotaAgentInstalled(context)
+        startMethod = migrateStartMethodIfNeeded(context)
         forceWireless = ShizukuSettings.getForceWirelessDebugging()
+        systemStartMethod = ShizukuSettings.getSystemStartMethod()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            scope.launch {
+                phantomDisabled = withContext(Dispatchers.IO) {
+                    runCatching { PhantomProcessKiller.isMonitorDisabled(context) }.getOrDefault(false)
+                }
+            }
+        }
     }
 
     LaunchedEffect(Unit) {
-        val currentMethod = migrateStartMethodIfNeeded()
+        val currentMethod = migrateStartMethodIfNeeded(context)
         startMethod = currentMethod
         forceWireless = ShizukuSettings.getForceWirelessDebugging()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            phantomDisabled = withContext(Dispatchers.IO) {
+                runCatching { PhantomProcessKiller.isMonitorDisabled(context) }.getOrDefault(false)
+            }
+        }
         rootAvailable = withContext(Dispatchers.IO) {
             if (currentMethod == ShizukuSettings.StartMethod.ROOT) {
                 Shell.getCachedShell()?.let { cached ->
@@ -398,6 +431,45 @@ fun SettingsScreen(
                             }
                         }
                     )
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        SwitchItemRow(
+                            isDark = effectiveDark,
+                            icon = painterResource(R.drawable.ic_maxhz_cpu_24),
+                            iconTint = if (effectiveDark) Color(0xFFFBBF24) else Color(0xFFD97706),
+                            title = stringResource(R.string.permissions_phantom),
+                            subtitle = stringResource(R.string.permissions_phantom_summary),
+                            checked = phantomDisabled,
+                            enabled = !phantomUpdating,
+                            groupExpanded = startupExpanded,
+                            onCheckedChange = { checked ->
+                                if (phantomUpdating) return@SwitchItemRow
+                                phantomUpdating = true
+                                scope.launch {
+                                    val changed = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            if (checked) {
+                                                PhantomProcessKiller.disable(context)
+                                            } else {
+                                                PhantomProcessKiller.restore(context)
+                                            }
+                                        }.getOrDefault(false)
+                                    }
+                                    phantomDisabled = withContext(Dispatchers.IO) {
+                                        runCatching { PhantomProcessKiller.isMonitorDisabled(context) }.getOrDefault(false)
+                                    }
+                                    writeSecureSettings = context.canWriteSecureSettings()
+                                    phantomUpdating = false
+                                    if (!changed) {
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.permissions_phantom_failed),
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                }
+                            }
+                        )
+                    }
                     AdbActionRow(
                         isDark = effectiveDark,
                         icon = painterResource(R.drawable.ic_maxhz_speed_24),
@@ -408,6 +480,25 @@ fun SettingsScreen(
                         groupExpanded = startupExpanded,
                         onClick = { startMethodDialog = true }
                     )
+                    if (fotaAgentInstalled) {
+                        val systemMethodLabel = stringResource(
+                            if (systemStartMethod == ShizukuSettings.SYSTEM_START_EXPLOIT) {
+                                R.string.settings_system_start_method_exploit
+                            } else {
+                                R.string.settings_system_start_method_custom
+                            }
+                        )
+                        AdbActionRow(
+                            isDark = effectiveDark,
+                            icon = painterResource(R.drawable.ic_maxhz_shield_24),
+                            iconTint = if (effectiveDark) Color(0xFFC084FC) else Color(0xFF9333EA),
+                            title = stringResource(R.string.settings_system_start_method),
+                            subtitle = systemMethodLabel,
+                            badgeText = systemMethodLabel,
+                            groupExpanded = startupExpanded,
+                            onClick = { systemStartDialog = true }
+                        )
+                    }
                     SwitchItemRow(
                         isDark = effectiveDark,
                         icon = painterResource(R.drawable.ic_wadb_24),
@@ -1157,6 +1248,9 @@ fun SettingsScreen(
                 }
                 add(ShizukuSettings.StartMethod.ROOT.toString() to stringResource(R.string.start_method_root))
                 add(ShizukuSettings.StartMethod.USB.toString() to stringResource(R.string.start_method_usb))
+                if (fotaAgentInstalled) {
+                    add(ShizukuSettings.StartMethod.SYSTEM.toString() to stringResource(R.string.start_method_system))
+                }
             },
             selected = selectedDialogMethod.toString(),
             isDark = effectiveDark,
@@ -1169,6 +1263,12 @@ fun SettingsScreen(
                     } else {
                         chosen
                     }
+                if (persisted == ShizukuSettings.StartMethod.SYSTEM &&
+                    !ShizukuSettings.getPreferences().contains(ShizukuSettings.Keys.KEY_SYSTEM_START_METHOD)
+                ) {
+                    ShizukuSettings.setSystemStartMethod(ShizukuSettings.SYSTEM_START_EXPLOIT)
+                    systemStartMethod = ShizukuSettings.SYSTEM_START_EXPLOIT
+                }
                 ShizukuSettings.setStartMethod(persisted)
                 startMethod = persisted
                 startMethodDialog = false
@@ -1191,6 +1291,23 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+        )
+    }
+    if (systemStartDialog && fotaAgentInstalled) {
+        GlassChoiceDialog(
+            title = stringResource(R.string.settings_system_start_method),
+            options = listOf(
+                ShizukuSettings.SYSTEM_START_EXPLOIT to stringResource(R.string.settings_system_start_method_exploit),
+                ShizukuSettings.SYSTEM_START_CUSTOM to stringResource(R.string.settings_system_start_method_custom)
+            ),
+            selected = systemStartMethod,
+            isDark = effectiveDark,
+            onDismiss = { systemStartDialog = false },
+            onSelect = {
+                ShizukuSettings.setSystemStartMethod(it)
+                systemStartMethod = it
+                systemStartDialog = false
             }
         )
     }
@@ -1263,10 +1380,19 @@ private fun closePortMessage(context: Context, outcome: AdbStarter.CloseOutcome)
 private fun needsBatteryPrompt(context: Context): Boolean =
     !EnvironmentUtils.isTelevision() && !SettingsHelper.isIgnoringBatteryOptimizations(context)
 
+private fun isFotaAgentInstalled(context: Context): Boolean =
+    runCatching { context.packageManager.getPackageInfo(FOTA_AGENT_PACKAGE, 0) }.isSuccess
+
 @ShizukuSettings.StartMethod
-private fun migrateStartMethodIfNeeded(): Int {
+private fun migrateStartMethodIfNeeded(context: Context): Int {
     val current = ShizukuSettings.getStartMethod()
     if (current != ShizukuSettings.StartMethod.SYSTEM) return current
+    if (isFotaAgentInstalled(context)) {
+        if (!ShizukuSettings.getPreferences().contains(ShizukuSettings.Keys.KEY_SYSTEM_START_METHOD)) {
+            ShizukuSettings.setSystemStartMethod(ShizukuSettings.SYSTEM_START_EXPLOIT)
+        }
+        return current
+    }
     val runningAsRoot = ShizukuStateMachine.isRunning() &&
         runCatching { rikka.shizuku.Shizuku.getUid() == 0 }.getOrDefault(false)
     val cachedRoot = Shell.getCachedShell()?.isRoot == true

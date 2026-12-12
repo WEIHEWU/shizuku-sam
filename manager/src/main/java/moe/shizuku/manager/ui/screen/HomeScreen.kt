@@ -130,7 +130,8 @@ fun HomeScreen(bottomPadding: Dp) {
     var permissionWarningDismissed by remember { mutableStateOf<PermissionOwnership?>(null) }
     var rooted by remember { mutableStateOf(false) }
     var adbRootSupported by remember { mutableStateOf(false) }
-    var startMethod by remember { mutableStateOf(migrateStartMethodIfNeeded()) }
+    var startMethod by remember { mutableStateOf(migrateStartMethodIfNeeded(context)) }
+    var fotaAgentInstalled by remember { mutableStateOf(isFotaAgentInstalled(context)) }
     val wirelessSupported = remember { StartMethodGuard.supportsWirelessDebugging() }
     var developerOptionsOn by remember { mutableStateOf(context.isDeveloperOptionsEnabled()) }
     val startStatus by StartStatusReporter.status.collectAsState()
@@ -172,6 +173,10 @@ fun HomeScreen(bottomPadding: Dp) {
         @ShizukuSettings.StartMethod method: Int,
         action: () -> Unit
     ) {
+        if (method == ShizukuSettings.StartMethod.ROOT || method == ShizukuSettings.StartMethod.SYSTEM) {
+            action()
+            return
+        }
         val missing = listOfNotNull(
             localNetworkPermission()?.takeIf { context.needsLocalNetworkPermissionFor(method) },
             localHotspotPermission()?.takeIf { context.needsLocalHotspotPermissionFor(method) }
@@ -185,7 +190,8 @@ fun HomeScreen(bottomPadding: Dp) {
     }
 
     suspend fun refresh() {
-        val configuredMethod = migrateStartMethodIfNeeded()
+        fotaAgentInstalled = isFotaAgentInstalled(context)
+        val configuredMethod = migrateStartMethodIfNeeded(context)
         startMethod = configuredMethod
         if (!isRestartStopping) {
             ShizukuStateMachine.update()
@@ -226,7 +232,7 @@ fun HomeScreen(bottomPadding: Dp) {
         reason: String
     ) {
         scope.launch {
-            val effectiveMethod = explicitMethod ?: migrateStartMethodIfNeeded()
+            val effectiveMethod = explicitMethod ?: migrateStartMethodIfNeeded(context)
             if (effectiveMethod == ShizukuSettings.StartMethod.ROOT) {
                 val hasRoot = probeAndWarmRootShell()
                 if (!hasRoot) {
@@ -238,6 +244,11 @@ fun HomeScreen(bottomPadding: Dp) {
                     StartStatusReporter.failed(context.getString(R.string.start_with_root_failed))
                     return@launch
                 }
+            }
+            if (effectiveMethod == ShizukuSettings.StartMethod.SYSTEM &&
+                !ShizukuSettings.getPreferences().contains(ShizukuSettings.Keys.KEY_SYSTEM_START_METHOD)
+            ) {
+                ShizukuSettings.setSystemStartMethod(ShizukuSettings.SYSTEM_START_EXPLOIT)
             }
             startWithRequiredPermissions(effectiveMethod) {
                 scope.launch {
@@ -309,7 +320,7 @@ fun HomeScreen(bottomPadding: Dp) {
                 key == ShizukuSettings.Keys.KEY_RUNNING_START_METHOD ||
                 key == ShizukuSettings.Keys.KEY_FORCE_WIRELESS_DEBUGGING
             ) {
-                startMethod = migrateStartMethodIfNeeded()
+                startMethod = migrateStartMethodIfNeeded(context)
                 scope.launch { refresh() }
             }
         }
@@ -775,11 +786,16 @@ fun HomeScreen(bottomPadding: Dp) {
                             enabled = !running,
                             groupExpanded = launchGroupExpanded,
                             onClick = {
-                                startWithRequiredPermissions(ShizukuSettings.StartMethod.WIRELESS) {
+                                val wirelessMethod = if (ShizukuSettings.getForceWirelessDebugging()) {
+                                    ShizukuSettings.StartMethod.WIRELESS_NO_NETWORK
+                                } else {
+                                    ShizukuSettings.StartMethod.WIRELESS
+                                }
+                                startWithRequiredPermissions(wirelessMethod) {
                                     ShizukuReceiverStarter.start(
                                         context,
                                         userInitiated = true,
-                                        startMethod = ShizukuSettings.StartMethod.WIRELESS,
+                                        startMethod = wirelessMethod,
                                         reason = "home-wireless"
                                     )
                                 }
@@ -824,6 +840,24 @@ fun HomeScreen(bottomPadding: Dp) {
                             )
                         }
                     )
+                    if (fotaAgentInstalled) {
+                        AdbActionRow(
+                            isDark = effectiveDark,
+                            icon = painterResource(R.drawable.ic_maxhz_shield_24),
+                            iconTint = if (effectiveDark) Color(0xFFC084FC) else Color(0xFF9333EA),
+                            title = stringResource(R.string.home_system_title),
+                            subtitle = stringResource(R.string.home_system_summary),
+                            enabled = !running,
+                            groupExpanded = launchGroupExpanded,
+                            onClick = {
+                                triggerStartOrRestart(
+                                    explicitMethod = ShizukuSettings.StartMethod.SYSTEM,
+                                    isRestart = false,
+                                    reason = "home-system"
+                                )
+                            }
+                        )
+                    }
                     AdbActionRow(
                         isDark = effectiveDark,
                         icon = painterResource(R.drawable.ic_baseline_link_24),
@@ -928,11 +962,21 @@ fun HomeScreen(bottomPadding: Dp) {
 }
 
 private const val TAG = "StartStatus"
+private const val FOTA_AGENT_PACKAGE = "com.sdet.fotaagent"
+
+private fun isFotaAgentInstalled(context: Context): Boolean =
+    runCatching { context.packageManager.getPackageInfo(FOTA_AGENT_PACKAGE, 0) }.isSuccess
 
 @ShizukuSettings.StartMethod
-private fun migrateStartMethodIfNeeded(): Int {
+private fun migrateStartMethodIfNeeded(context: Context): Int {
     val current = ShizukuSettings.getStartMethod()
     if (current != ShizukuSettings.StartMethod.SYSTEM) return current
+    if (isFotaAgentInstalled(context)) {
+        if (!ShizukuSettings.getPreferences().contains(ShizukuSettings.Keys.KEY_SYSTEM_START_METHOD)) {
+            ShizukuSettings.setSystemStartMethod(ShizukuSettings.SYSTEM_START_EXPLOIT)
+        }
+        return current
+    }
     val runningAsRoot = ShizukuStateMachine.isRunning() &&
         runCatching { Shizuku.getUid() == 0 }.getOrDefault(false)
     val cachedRoot = Shell.getCachedShell()?.isRoot == true

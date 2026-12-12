@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.FragmentActivity
 import moe.shizuku.manager.adb.AdbPairingService
 import moe.shizuku.manager.receiver.ShizukuReceiverStarter
+import moe.shizuku.manager.service.WatchdogService
 import moe.shizuku.manager.ui.ShizukuApp
 import moe.shizuku.manager.utils.AppIconCache
 import moe.shizuku.manager.utils.AppLocale
@@ -33,6 +34,17 @@ class MainActivity : FragmentActivity() {
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(AppLocale.wrap(newBase))
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (ShizukuSettings.getWatchdog() && !ShizukuSettings.getManuallyStopped()) {
+            WatchdogService.onExternalSelfHealTrigger(
+                applicationContext,
+                reason = "main-activity-start",
+                resetBreakerOnTrigger = true
+            )
+        }
     }
 
     override fun onResume() {
