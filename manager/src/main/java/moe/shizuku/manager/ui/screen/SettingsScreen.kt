@@ -1,8 +1,10 @@
 package moe.shizuku.manager.ui.screen
 
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatDelegate
@@ -58,6 +60,7 @@ import moe.shizuku.manager.maxhz.GlassCard
 import moe.shizuku.manager.maxhz.GlassOutlinedTextField
 import moe.shizuku.manager.maxhz.GlassPillButton
 import moe.shizuku.manager.maxhz.GroupHeaderWithToggle
+import moe.shizuku.manager.maxhz.MaxHzAccessibilityService
 import moe.shizuku.manager.maxhz.SectionHeader
 import moe.shizuku.manager.maxhz.SwitchItemRow
 import moe.shizuku.manager.receiver.ShizukuReceiverStarter
@@ -76,6 +79,7 @@ import moe.shizuku.manager.ui.theme.LocalIsDarkTheme
 import moe.shizuku.manager.ui.theme.ThemeState
 import moe.shizuku.manager.update.AppUpdateDialog
 import moe.shizuku.manager.update.AppUpdater
+import moe.shizuku.manager.utils.AccessibilityHelper
 import moe.shizuku.manager.utils.AppLocale
 import moe.shizuku.manager.utils.CustomTabsHelper
 import moe.shizuku.manager.utils.EnvironmentUtils
@@ -230,6 +234,12 @@ fun SettingsScreen(
     var requireGrantAuthentication by remember { mutableStateOf(ShizukuSettings.getRequireGrantAuthentication()) }
     var adbWithoutDeveloperOptions by remember { mutableStateOf(ShizukuSettings.getAdbWithoutDeveloperOptions()) }
     var writeSecureSettings by remember { mutableStateOf(context.canWriteSecureSettings()) }
+    var accessibilityBoostEnabled by remember {
+        mutableStateOf(
+            MaxHzAccessibilityService.isServiceAlive ||
+                runCatching { MaxHzAccessibilityService.isSettingEnabled(context) }.getOrDefault(false)
+        )
+    }
     var phantomDisabled by remember { mutableStateOf(false) }
     var phantomUpdating by remember { mutableStateOf(false) }
     var rootAvailable by remember { mutableStateOf(false) }
@@ -319,6 +329,9 @@ fun SettingsScreen(
         startMethod = migrateStartMethodIfNeeded(context)
         forceWireless = ShizukuSettings.getForceWirelessDebugging()
         systemStartMethod = ShizukuSettings.getSystemStartMethod()
+        MaxHzAccessibilityService.invalidateCache()
+        accessibilityBoostEnabled = MaxHzAccessibilityService.isServiceAlive ||
+            runCatching { MaxHzAccessibilityService.isSettingEnabled(context) }.getOrDefault(false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             scope.launch {
                 phantomDisabled = withContext(Dispatchers.IO) {
@@ -332,6 +345,11 @@ fun SettingsScreen(
         val currentMethod = migrateStartMethodIfNeeded(context)
         startMethod = currentMethod
         forceWireless = ShizukuSettings.getForceWirelessDebugging()
+        accessibilityBoostEnabled = withContext(Dispatchers.IO) {
+            MaxHzAccessibilityService.invalidateCache()
+            MaxHzAccessibilityService.isServiceAlive ||
+                runCatching { MaxHzAccessibilityService.isSettingEnabled(context) }.getOrDefault(false)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             phantomDisabled = withContext(Dispatchers.IO) {
                 runCatching { PhantomProcessKiller.isMonitorDisabled(context) }.getOrDefault(false)
@@ -431,6 +449,52 @@ fun SettingsScreen(
                             }
                         }
                     )
+                    if (watchdog) {
+                        val boostAccent = if (accessibilityBoostEnabled) {
+                            if (effectiveDark) Color(0xFF34D399) else Color(0xFF10B981)
+                        } else {
+                            if (effectiveDark) Color(0xFFFBBF24) else Color(0xFFD97706)
+                        }
+                        AdbActionRow(
+                            isDark = effectiveDark,
+                            icon = painterResource(R.drawable.ic_maxhz_shield_24),
+                            iconTint = boostAccent,
+                            title = stringResource(R.string.settings_watchdog_a11y_boost_title),
+                            subtitle = stringResource(
+                                if (accessibilityBoostEnabled) {
+                                    R.string.settings_watchdog_a11y_boost_summary_on
+                                } else {
+                                    R.string.settings_watchdog_a11y_boost_summary_off
+                                }
+                            ),
+                            badgeText = stringResource(
+                                if (accessibilityBoostEnabled) {
+                                    R.string.settings_watchdog_a11y_boost_badge_on
+                                } else {
+                                    R.string.settings_watchdog_a11y_boost_badge_off
+                                }
+                            ),
+                            badgeColor = boostAccent,
+                            groupExpanded = if (accessibilityBoostEnabled) startupExpanded else true,
+                            onClick = {
+                                val opened = runCatching {
+                                    AccessibilityHelper.launchAccessibilitySettings(
+                                        context,
+                                        MaxHzAccessibilityService::class.java,
+                                        AccessibilityHelper.LABEL_SERVICE
+                                    )
+                                }.getOrDefault(false)
+                                if (!opened) {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        )
+                                    }
+                                }
+                            }
+                        )
+                    }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         SwitchItemRow(
                             isDark = effectiveDark,

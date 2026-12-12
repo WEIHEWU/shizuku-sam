@@ -140,23 +140,39 @@ class WatchdogService : Service() {
             val action = intent.action
             if (!shouldHandleUnlockAction(action, isKeyguardLocked(applicationContext))) return
             if (ShizukuSettings.getManuallyStopped()) return
+            val isUserPresent = action == Intent.ACTION_USER_PRESENT
             handleUnlockOrForegroundTrigger(
-                reason = if (action == Intent.ACTION_USER_PRESENT) "user-present" else "screen-on-unlocked",
-                resetBreakerOnTrigger = true
+                reason = if (isUserPresent) "user-present" else "screen-on-unlocked",
+                resetBreakerOnTrigger = true,
+                signalKind = if (isUserPresent) UnlockSignalKind.USER_PRESENT else UnlockSignalKind.SCREEN_ON
             )
         }
     }
 
-    internal fun handleUnlockOrForegroundTrigger(reason: String, resetBreakerOnTrigger: Boolean) {
+    internal fun handleUnlockOrForegroundTrigger(
+        reason: String,
+        resetBreakerOnTrigger: Boolean,
+        signalKind: UnlockSignalKind = inferUnlockSignalKind(reason)
+    ) {
         if (ShizukuSettings.getManuallyStopped()) return
         val now = SystemClock.elapsedRealtime()
         val debounced = synchronized(unlockDebounceLock) {
-            if (isWithinDebounceWindow(now, lastUnlockSignalAt, UNLOCK_DEBOUNCE_MS)) {
-                true
-            } else {
-                lastUnlockSignalAt = now
-                false
+            val shouldDrop = shouldDebounceUnlockSignal(
+                kind = signalKind,
+                nowMs = now,
+                lastScreenOnMs = lastScreenOnSignalAt,
+                lastUserPresentMs = lastUserPresentSignalAt,
+                lastForegroundMs = lastForegroundSignalAt,
+                debounceMs = UNLOCK_DEBOUNCE_MS
+            )
+            if (!shouldDrop) {
+                when (signalKind) {
+                    UnlockSignalKind.SCREEN_ON -> lastScreenOnSignalAt = now
+                    UnlockSignalKind.USER_PRESENT -> lastUserPresentSignalAt = now
+                    UnlockSignalKind.FOREGROUND -> lastForegroundSignalAt = now
+                }
             }
+            shouldDrop
         }
         if (debounced) {
             Diag.debug(TAG, "Unlock/foreground self-heal ($reason) debounced")
@@ -168,13 +184,21 @@ class WatchdogService : Service() {
             }
             resetBreaker()
         }
+        val authoritativeUnlock = signalKind != UnlockSignalKind.SCREEN_ON
         if (pendingRestart) {
             Diag.debug(TAG, "Screen unlocked with pending restart ($reason) retrying now")
-            attemptRestart()
+            attemptRestart(
+                assumeUnlocked = authoritativeUnlock,
+                bypassCooldown = authoritativeUnlock
+            )
         } else {
             // Self-heal on unlock: catches deaths whose CRASHED transition was
             // never observed (e.g. the manager process was dead at the time).
-            checkServerAndRestartIfDead(skipGraceDelay = true)
+            checkServerAndRestartIfDead(
+                skipGraceDelay = true,
+                assumeUnlocked = authoritativeUnlock,
+                bypassCooldown = authoritativeUnlock
+            )
         }
     }
 
@@ -205,7 +229,11 @@ class WatchdogService : Service() {
      * user stopped it on purpose (manual stop sets the suppression flag; any start
      * request or a confirmed RUNNING state clears it).
      */
-    private fun checkServerAndRestartIfDead(skipGraceDelay: Boolean = false) {
+    private fun checkServerAndRestartIfDead(
+        skipGraceDelay: Boolean = false,
+        assumeUnlocked: Boolean = false,
+        bypassCooldown: Boolean = false
+    ) {
         serviceScope.launch {
             // Grace period so a sticky binder delivered right after process start
             // can flip the state to RUNNING before we probe it.
@@ -237,7 +265,10 @@ class WatchdogService : Service() {
             }
             if (ShizukuStateMachine.update() != ShizukuStateMachine.State.RUNNING) {
                 Diag.debug(TAG, "Server not running while watchdog active attempting restart")
-                attemptRestart()
+                attemptRestart(
+                    assumeUnlocked = assumeUnlocked,
+                    bypassCooldown = bypassCooldown
+                )
             }
         }
     }
@@ -298,7 +329,10 @@ class WatchdogService : Service() {
         }
     }
 
-    private fun attemptRestart() {
+    private fun attemptRestart(
+        assumeUnlocked: Boolean = false,
+        bypassCooldown: Boolean = false
+    ) {
         if (WatchdogGuard.isShuttingDown()) {
             Diag.debug(TAG, "Restart attempt skipped: the device is shutting down")
             return
@@ -370,9 +404,12 @@ class WatchdogService : Service() {
         }
 
         // The binder listener and the unlock probe can land here for the same outage, and a
-        // restart that keeps failing must not turn into a start every few seconds.
+        // restart that keeps failing must not turn into a start every few seconds. Authoritative
+        // unlock / foreground triggers bypass this cooldown so an unlock right after a failed or
+        // frozen lock-screen attempt immediately recovers (concurrent runs are still guarded by
+        // restartClaim, directTcpInFlight, and AdbStartRun.startInProgress()).
         val now = SystemClock.elapsedRealtime()
-        if (now - lastRestartAt < RESTART_COOLDOWN_MS) {
+        if (!bypassCooldown && now - lastRestartAt < RESTART_COOLDOWN_MS) {
             Diag.debug(TAG, "Restart attempt skipped: one was made moments ago")
             return
         }
@@ -405,7 +442,11 @@ class WatchdogService : Service() {
                 val tcpPortListening = directTcpEligible &&
                     withContext(Dispatchers.IO) { AdbStarter.isPortListening(tcpPort) }
 
-                val lockedOrOff = isScreenLockedOrOff(applicationContext)
+                val lockedOrOff = if (assumeUnlocked) {
+                    false
+                } else {
+                    isScreenLockedOrOff(applicationContext)
+                }
                 if (shouldDeferRestartWhileScreenLockedOrOff(
                         lockedOrOff,
                         startMethod,
@@ -445,7 +486,7 @@ class WatchdogService : Service() {
                             Diag.info(TAG, "Direct loopback TCP restart on 127.0.0.1:$tcpPort")
                             AdbStarter.startAdb(applicationContext, tcpPort)
                             Starter.waitForBinder()
-                            AdbStarter.logStartedPids(tcpPort)
+                            withContext(Dispatchers.IO) { AdbStarter.logStartedPids(tcpPort) }
                         } finally {
                             directTcpInFlight.set(false)
                         }
@@ -602,17 +643,23 @@ class WatchdogService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                NOTIFICATION_ID_WATCHDOG,
-                buildNotification(),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
-        } else {
-            startForeground(
-                NOTIFICATION_ID_WATCHDOG,
-                buildNotification()
-            )
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    NOTIFICATION_ID_WATCHDOG,
+                    buildNotification(),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } else {
+                startForeground(
+                    NOTIFICATION_ID_WATCHDOG,
+                    buildNotification()
+                )
+            }
+        } catch (e: Exception) {
+            Diag.error(TAG, "Failed to promote WatchdogService to foreground: ${e.message}")
+            stopSelf()
+            return START_NOT_STICKY
         }
         checkServerAndRestartIfDead()
         return START_STICKY
@@ -679,6 +726,9 @@ class WatchdogService : Service() {
             .setContentTitle(getString(R.string.watchdog_running))
             .apply { if (runningMethod != null) setContentText(runningMethod) }
             .setSmallIcon(R.drawable.ic_system_icon)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setSilent(true)
             .setContentIntent(launchPendingIntent)
             .addAction(
                 R.drawable.ic_close_24,
@@ -878,7 +928,11 @@ class WatchdogService : Service() {
         private val directTcpInFlight = AtomicBoolean(false)
         private val unlockDebounceLock = Any()
         @Volatile
-        private var lastUnlockSignalAt = 0L
+        private var lastScreenOnSignalAt = 0L
+        @Volatile
+        private var lastUserPresentSignalAt = 0L
+        @Volatile
+        private var lastForegroundSignalAt = 0L
         private val externalScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         private fun isKeyguardLocked(context: Context): Boolean {
@@ -962,7 +1016,11 @@ class WatchdogService : Service() {
 
             val runningService = activeInstance
             if (runningService != null) {
-                runningService.handleUnlockOrForegroundTrigger(reason, resetBreakerOnTrigger)
+                runningService.handleUnlockOrForegroundTrigger(
+                    reason = reason,
+                    resetBreakerOnTrigger = resetBreakerOnTrigger,
+                    signalKind = inferUnlockSignalKind(reason)
+                )
                 return
             }
 
@@ -1098,6 +1156,46 @@ internal fun shouldHandleUnlockAction(
     Intent.ACTION_USER_PRESENT -> true
     Intent.ACTION_SCREEN_ON -> !keyguardLocked
     else -> false
+}
+
+internal enum class UnlockSignalKind {
+    SCREEN_ON,
+    USER_PRESENT,
+    FOREGROUND
+}
+
+internal fun inferUnlockSignalKind(reason: String): UnlockSignalKind = when {
+    reason.contains("user-present", ignoreCase = true) -> UnlockSignalKind.USER_PRESENT
+    reason.contains("screen-on", ignoreCase = true) -> UnlockSignalKind.SCREEN_ON
+    else -> UnlockSignalKind.FOREGROUND
+}
+
+/**
+ * Debounce rules for unlock / foreground self-heal signals:
+ * - `SCREEN_ON` is suppressed if any unlock/foreground signal already fired within [debounceMs].
+ * - `USER_PRESENT` is authoritative and is NEVER swallowed by a preceding `SCREEN_ON` (critical on
+ *   One UI ultrasonic fingerprint unlock where `ACTION_SCREEN_ON` and `ACTION_USER_PRESENT` arrive
+ *   tens of milliseconds apart). Duplicate `USER_PRESENT` signals (e.g. Watchdog + Accessibility)
+ *   are still deduplicated against [lastUserPresentMs].
+ * - `FOREGROUND` (`MainActivity.onStart()`) is only deduplicated against itself so opening the app
+ *   shortly after unlock is never blocked.
+ */
+internal fun shouldDebounceUnlockSignal(
+    kind: UnlockSignalKind,
+    nowMs: Long,
+    lastScreenOnMs: Long,
+    lastUserPresentMs: Long,
+    lastForegroundMs: Long,
+    debounceMs: Long
+): Boolean = when (kind) {
+    UnlockSignalKind.SCREEN_ON ->
+        isWithinDebounceWindow(nowMs, lastScreenOnMs, debounceMs) ||
+            isWithinDebounceWindow(nowMs, lastUserPresentMs, debounceMs) ||
+            isWithinDebounceWindow(nowMs, lastForegroundMs, debounceMs)
+    UnlockSignalKind.USER_PRESENT ->
+        isWithinDebounceWindow(nowMs, lastUserPresentMs, debounceMs)
+    UnlockSignalKind.FOREGROUND ->
+        isWithinDebounceWindow(nowMs, lastForegroundMs, debounceMs)
 }
 
 /** Whether a new unlock signal falls inside the short debounce window after the previous one. */

@@ -13,7 +13,7 @@
 
 ## 📌 Positioning
 
-**Shizuku Sam (`v14.0.44-next`)** is rebuilt cleanly from upstream **[Shizuku-Next](https://github.com/rushiranpise/Shizuku-Next)**:
+**Shizuku Sam (`v14.0.45-next`)** is rebuilt cleanly from upstream **[Shizuku-Next](https://github.com/rushiranpise/Shizuku-Next)**:
 
 - **Untouched Upstream Startup & Keep-Alive Core**: Preserves upstream wireless debugging discovery (`AdbMdns` / `AdbStarter` / `AdbStartWorker`), boot & direct-boot auto-start (`BootCompleteReceiver` / `LockedBootStartService`), Watchdog recovery (`WatchdogService`), and Wi-Fi reconnection logic with zero modifications to core startup directories.
 - **Physically Debloated (~3.6 MB Release APK)**: Completely removes unused upstream `Modules`, `Labs`, Stealth Mode, auto-disable USB debugging, duplicate pairing accessibility service, TV/Watch remnants, and unneeded permissions/resources, shipping only `arm64-v8a` / `armeabi-v7a`.
@@ -54,7 +54,7 @@
 
 ### 5. `Settings` · Startup, Appearance & Lightweight In-App Updates
 - **Streamlined 3-Choice Default Start Method**: Offers only **Wireless Debugging (`WIRELESS`)**, **Root (`ROOT`)**, and **USB (`USB`)** (automatically and silently migrates any legacy `SYSTEM` config), synced in real time with the Home screen. **When enabling Start on Boot, explicitly set Default Start Method to Wireless Debugging or Root.**
-- **Native Startup & Lock-Screen Self-Healing Controls**: Start on boot, Watchdog service (with in-process `127.0.0.1:5555` silent fast-revival in TCP mode, screen-off circuit-breaker protection, unlock auto-recovery, plus FGS-exempt fallbacks in Accessibility Service & `MainActivity`), **Background processes (`PhantomProcessKiller` child-process restriction toggle)**, Wait for Wi-Fi (compatible with no-internet LAN Wi-Fi and metered phone hotspots), Force Wireless Debugging, TCP mode, and persistent ADB port.
+- **Native Startup & Lock-Screen Self-Healing Controls**: Start on boot, Watchdog service (with in-process `127.0.0.1:5555` silent fast-revival in TCP mode, separated `SCREEN_ON`/`USER_PRESENT` debounce for instant fingerprint unlock recovery, screen-off circuit-breaker protection, plus **zero-overhead Accessibility keep-alive boost guide** & `MainActivity` fallbacks), **Background processes (`PhantomProcessKiller` child-process restriction toggle)**, Wait for Wi-Fi (compatible with no-internet LAN Wi-Fi and metered phone hotspots), Force Wireless Debugging, TCP mode, and persistent ADB port.
 - **Appearance & Trilingual UI**: Light / Dark / System theme, Pure Black AMOLED mode, Material You dynamic color & custom accent palette, plus instant switching across English / Simplified Chinese / Traditional Chinese.
 - **Zero-Bloat GitHub Release Updater**: Built strictly on native `HttpURLConnection`, `org.json.JSONObject`, system `DownloadManager`, and `FileProvider`—automatically excludes Watch APKs to prevent cross-package installs, with manual check, 24-hour quiet startup check toggle, changelog preview, and one-tap in-app download & install.
 
@@ -64,7 +64,7 @@
 
 | Branch | Purpose |
 | :--- | :--- |
-| **`main`** | **Samsung Phone Edition (Primary)** — `v14.0.44-next` built on the clean `Shizuku-Next` base |
+| **`main`** | **Samsung Phone Edition (Primary)** — `v14.0.45-next` built on the clean `Shizuku-Next` base |
 | **`watch`** | **Wear OS Watch Edition** — Dedicated branch tailored for Galaxy Watch / Wear OS devices |
 | **`legacy-v13`** | **Legacy Archive** — Full archive of the previous `v13.8.x` codebase |
 
@@ -73,12 +73,12 @@
 ## 🔄 Upgrade & Installation
 
 - **Package ID**: `moe.shizuku.privileged.api`
-- **Version**: `v14.0.44-next` (`versionCode = 140044`)
+- **Version**: `v14.0.45-next` (`versionCode = 140045`)
 - **APK Size**: **~3.6 MB**
 - **Signing Certificate SHA-256**: `b286c0089231030f28025e44de1e019f8969dbc9859191949ce331c4902c35c2`
-- **In-Place Upgrade**: Shares the exact package name and signing key with legacy `v13.8.x` (`140044` > `130854`), allowing direct overwrite without data loss:
+- **In-Place Upgrade**: Shares the exact package name and signing key with legacy `v13.8.x` (`140045` > `130854`), allowing direct overwrite without data loss:
   ```bash
-  adb install -r releases/Shizuku-Sam-v14.0.44-next.apk
+  adb install -r releases/Shizuku-Sam-v14.0.45-next.apk
   ```
 
 ---

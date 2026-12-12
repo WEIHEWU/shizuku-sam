@@ -778,6 +778,11 @@
     <string name="settings_require_grant_authentication_summary">Ask for biometrics or screen lock before giving an app access to Shizuku.</string>
     <string name="settings_watchdog">Watchdog</string>
     <string name="settings_watchdog_summary">Restart Shizuku automatically if it crashes</string>
+    <string name="settings_watchdog_a11y_boost_title">Accessibility keep-alive boost</string>
+    <string name="settings_watchdog_a11y_boost_summary_off">Enable Shizuku Accessibility Service to prevent One UI / Android from demoting or freezing Watchdog in the background so Shizuku auto-recovers after lock-screen kills (does not change screen refresh rate).</string>
+    <string name="settings_watchdog_a11y_boost_summary_on">Locked at foreground priority via Accessibility Service to prevent background freezing after lock-screen kills.</string>
+    <string name="settings_watchdog_a11y_boost_badge_off">Enable</string>
+    <string name="settings_watchdog_a11y_boost_badge_on">Boost active</string>
     <string name="settings_auto_disable_wireless_debugging">Disable wireless debugging</string>
     <string name="settings_auto_disable_wireless_debugging_summary">Turn off wireless debugging after a TCP start or when Shizuku stops.</string>
     <string name="settings_start_method">Default start method</string>

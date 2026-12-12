@@ -643,6 +643,11 @@
     <string name="settings_use_system_color_summary">使用系統配色</string>
     <string name="settings_watchdog">看門狗</string>
     <string name="settings_watchdog_summary">如果 Shizuku 崩潰，則自動重新啟動</string>
+    <string name="settings_watchdog_a11y_boost_title">無障礙增強保活</string>
+    <string name="settings_watchdog_a11y_boost_summary_off">開啟 Shizuku 無障礙服務可防止 One UI / Android 背景降級凍結看門狗，確保鎖屏斷線後自動拉起（不變更任何螢幕更新率設定）。</string>
+    <string name="settings_watchdog_a11y_boost_summary_on">已透過系統無障礙服務鎖定前景優先權，防止鎖屏後背景降級凍結。</string>
+    <string name="settings_watchdog_a11y_boost_badge_off">前往開啟</string>
+    <string name="settings_watchdog_a11y_boost_badge_on">已開啟增強保活</string>
     <string name="settings_auto_disable_wireless_debugging">關閉無線偵錯</string>
     <string name="settings_auto_disable_wireless_debugging_summary">Shizuku 停止時關閉無線偵錯。</string>
     <string name="settings_start_method">預設啟動方式</string>

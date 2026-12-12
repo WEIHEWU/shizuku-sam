@@ -98,4 +98,67 @@ class WatchdogRecoveryDecisionTest {
         assertFalse(isWithinDebounceWindow(nowMs = 1_450L, lastEventMs = 1_000L, debounceMs = 450L))
         assertFalse(isWithinDebounceWindow(nowMs = 2_000L, lastEventMs = 1_000L, debounceMs = 450L))
     }
+
+    @Test
+    fun `user present is never swallowed by a preceding screen on signal`() {
+        assertFalse(
+            shouldDebounceUnlockSignal(
+                kind = UnlockSignalKind.USER_PRESENT,
+                nowMs = 1_120L,
+                lastScreenOnMs = 1_000L,
+                lastUserPresentMs = 0L,
+                lastForegroundMs = 0L,
+                debounceMs = 450L
+            )
+        )
+        assertTrue(
+            shouldDebounceUnlockSignal(
+                kind = UnlockSignalKind.USER_PRESENT,
+                nowMs = 1_150L,
+                lastScreenOnMs = 1_000L,
+                lastUserPresentMs = 1_120L,
+                lastForegroundMs = 0L,
+                debounceMs = 450L
+            )
+        )
+        assertTrue(
+            shouldDebounceUnlockSignal(
+                kind = UnlockSignalKind.SCREEN_ON,
+                nowMs = 1_200L,
+                lastScreenOnMs = 0L,
+                lastUserPresentMs = 1_120L,
+                lastForegroundMs = 0L,
+                debounceMs = 450L
+            )
+        )
+        assertFalse(
+            shouldDebounceUnlockSignal(
+                kind = UnlockSignalKind.FOREGROUND,
+                nowMs = 1_250L,
+                lastScreenOnMs = 1_000L,
+                lastUserPresentMs = 1_120L,
+                lastForegroundMs = 0L,
+                debounceMs = 450L
+            )
+        )
+    }
+
+    @Test
+    fun `unlock signal kind inference maps external trigger reasons accurately`() {
+        assertTrue(inferUnlockSignalKind("accessibility-user-present") == UnlockSignalKind.USER_PRESENT)
+        assertTrue(inferUnlockSignalKind("user-present") == UnlockSignalKind.USER_PRESENT)
+        assertTrue(inferUnlockSignalKind("screen-on-unlocked") == UnlockSignalKind.SCREEN_ON)
+        assertTrue(inferUnlockSignalKind("main-activity-on-start") == UnlockSignalKind.FOREGROUND)
+    }
+
+    @Test
+    fun `authoritative unlock treats screen as unlocked even if keyguard lags`() {
+        assertFalse(
+            shouldDeferRestartWhileScreenLockedOrOff(
+                screenLockedOrOff = false,
+                startMethod = ShizukuSettings.StartMethod.WIRELESS,
+                directTcpListening = false
+            )
+        )
+    }
 }

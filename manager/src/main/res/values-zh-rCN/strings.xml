@@ -731,6 +731,11 @@
     <string name="settings_require_grant_authentication_summary">在授予应用访问 Shizuku 的权限前，要求进行生物识别或锁屏验证。</string>
     <string name="settings_watchdog">看门狗</string>
     <string name="settings_watchdog_summary">如果 Shizuku 崩溃，则自动重启</string>
+    <string name="settings_watchdog_a11y_boost_title">无障碍增强保活</string>
+    <string name="settings_watchdog_a11y_boost_summary_off">开启 Shizuku 无障碍服务可防止 One UI / Android 后台降级冻结看门狗，确保锁屏断连后自动拉起（不改动任何屏幕刷新率设置）。</string>
+    <string name="settings_watchdog_a11y_boost_summary_on">已通过系统无障碍服务锁定前台优先级，防止锁屏后后台降级冻结。</string>
+    <string name="settings_watchdog_a11y_boost_badge_off">去开启</string>
+    <string name="settings_watchdog_a11y_boost_badge_on">已开启增强保活</string>
     <string name="settings_auto_disable_wireless_debugging">关闭无线调试</string>
     <string name="settings_auto_disable_wireless_debugging_summary">Shizuku 停止时关闭无线调试。</string>
     <string name="settings_start_method">默认启动方式</string>

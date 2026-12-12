@@ -27,9 +27,9 @@ subprojects { subproject ->
 }
 
 def gitCommitCount = Integer.parseInt("git rev-list --count HEAD".execute([], project.rootDir).text.trim())
-def baseVersionName = "14.0.44"
+def baseVersionName = "14.0.45"
 def isBeta = project.hasProperty("beta")
 ext {
-    versionCode = 140044
+    versionCode = 140045
     versionName = "${baseVersionName}${if (isBeta) "-beta" else ""}-next"
 }

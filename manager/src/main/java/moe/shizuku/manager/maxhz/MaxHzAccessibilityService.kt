@@ -124,9 +124,11 @@ class MaxHzAccessibilityService : AccessibilityService() {
             lastAppliedGameAutoTarget = "$GAME_AUTO_TARGET_ENTRY:${MaxHzPrefs.gameAutoActiveProfile(this)}"
             restoredGameAutoSession = true
         }
-        gameAutoDiagnostic(
-            "service_connected instance=${System.identityHashCode(this)} active=$activeGameAutoPackage"
-        )
+        if (MaxHzPrefs.gameAutoPerformanceEnabled(this) || hasAnyGameAutoState()) {
+            gameAutoDiagnostic(
+                "service_connected instance=${System.identityHashCode(this)} active=$activeGameAutoPackage"
+            )
+        }
         serviceInfo = serviceInfo?.apply {
             eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
                     AccessibilityEvent.TYPE_WINDOWS_CHANGED or
@@ -139,12 +141,15 @@ class MaxHzAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        val foregroundPackage = event?.packageName?.toString()?.takeIf { it.isNotBlank() } ?: return
+        if (event == null) return
 
-        // 1. 开发者选项「更多设置」/ 应用兼容性策略 自动直达滑动
+        // 1. 开发者选项「更多设置」/ 应用兼容性策略 自动直达滑动（未激活时仅一次 volatile 读取）
         if (CompatSettingsAutoScroller.isPending()) {
-            if (foregroundPackage.contains("settings", ignoreCase = true) ||
-                foregroundPackage.contains("developer", ignoreCase = true)) {
+            val pkg = event.packageName?.toString()
+            if (!pkg.isNullOrBlank() &&
+                (pkg.contains("settings", ignoreCase = true) ||
+                    pkg.contains("developer", ignoreCase = true))
+            ) {
                 CompatSettingsAutoScroller.onAccessibilityEvent(event, this)
             }
         }
@@ -154,6 +159,12 @@ class MaxHzAccessibilityService : AccessibilityService() {
             event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             event.eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED
         ) return
+
+        // 3. 纯看门狗保活模式零副作用早退：未启用任何高刷规则、省电自适应或游戏自动加速时，
+        //    不触发任何诊断日志、输入法/电源 IPC 查询、SharedPreferences 写入或系统刷新率修改。
+        if (!hasActiveMaxHzAutomation()) return
+
+        val foregroundPackage = event.packageName?.toString()?.takeIf { it.isNotBlank() } ?: return
 
         gameAutoDiagnostic(
             "event type=${event.eventType} package=$foregroundPackage last=$lastSeenPackage " +
@@ -186,10 +197,12 @@ class MaxHzAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
-        gameAutoDiagnostic(
-            "service_destroyed instance=${System.identityHashCode(this)} active=$activeGameAutoPackage " +
-                "pending=$pendingGameAutoTarget generation=$gameAutoGeneration applying=$gameAutoApplying"
-        )
+        if (MaxHzPrefs.gameAutoPerformanceEnabled(this) || hasAnyGameAutoState()) {
+            gameAutoDiagnostic(
+                "service_destroyed instance=${System.identityHashCode(this)} active=$activeGameAutoPackage " +
+                    "pending=$pendingGameAutoTarget generation=$gameAutoGeneration applying=$gameAutoApplying"
+            )
+        }
         synchronized(gameAutoStateLock) {
             pendingPackage = null
             pendingGameAutoTarget = null
@@ -679,6 +692,15 @@ class MaxHzAccessibilityService : AccessibilityService() {
     private fun compensateFailedGameAutoOperation(wasEntry: Boolean): MaxHzShell.Result {
         if (!wasEntry) return MaxHzShell.Result(0, "not_entry", "")
         return MaxHzController.quickSwitchGameDefault(packageName = activeGameAutoPackage)
+    }
+
+    private fun hasActiveMaxHzAutomation(): Boolean {
+        if (MaxHzPrefs.gameAutoPerformanceEnabled(this)) return true
+        if (hasAnyGameAutoState()) return true
+        if (appRules().isNotEmpty()) return true
+        if (dailySaverAdaptiveMode() != null) return true
+        if (MaxHzPrefs.controlEnabled(this)) return true
+        return false
     }
 
     private fun hasActiveGameAutoSession(): Boolean {
