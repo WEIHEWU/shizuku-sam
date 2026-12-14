@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-03",
+  "generated": "2026-12-12",
   "contributors": [
     {
       "name": "Rikka",
@@ -108,6 +108,18 @@
       ]
     },
     {
+      "name": "wwh",
+      "login": null,
+      "avatarUrl": null,
+      "commits": 8,
+      "areas": [
+        "APP",
+        "I18N",
+        "DOCS"
+      ],
+      "languages": []
+    },
+    {
       "name": "MES-mitutti",
       "login": "MES-mitutti",
       "avatarUrl": "https://avatars.githubusercontent.com/u/87251261?v=4",
@@ -150,18 +162,6 @@
       "commits": 6,
       "areas": [
         "DOCS"
-      ],
-      "languages": []
-    },
-    {
-      "name": "wwh",
-      "login": null,
-      "avatarUrl": null,
-      "commits": 6,
-      "areas": [
-        "APP",
-        "I18N",
-        "ADB"
       ],
       "languages": []
     },
