@@ -13,13 +13,14 @@
 
 ## 📌 项目定位
 
-**Shizuku Sam (`v14.0.45-next`)** 以干净的上游 **[Shizuku-Next](https://github.com/rushiranpise/Shizuku-Next)** 为唯一底座重新构建：
+**Shizuku Sam (`v14.0.46-next`)** 以干净的上游 **[Shizuku-Next](https://github.com/rushiranpise/Shizuku-Next)** 为唯一底座重新构建：
 
 - **上游核心启动与保活链路零侵入**：完整保留上游原生无线调试发现（`AdbMdns` / `AdbStarter` / `AdbStartWorker`）、锁屏/开机自启（`BootCompleteReceiver` / `LockedBootStartService`）、看门狗保活（`WatchdogService`）与断网重连逻辑，核心目录保持 0 行侵入，重启与保活稳定性与上游完全一致。
 - **彻底物理精简（Release 约 3.6 MB）**：完全物理移除上游 `Modules`、`Labs`、隐身模式、自动关闭 USB 调试、重复的配对无障碍服务、TV/Watch 残留组件与无用权限/资源，仅保留 `arm64-v8a` / `armeabi-v7a` 双架构。
 - **Miuix + 液态玻璃防透字调优**：全应用 5 栏页面与所有模态弹窗统一采用 Miuix (`top.yukonga.miuix.kmp`) 与高遮蔽液态玻璃磨砂材质（弹窗浅色 `0.92` / 深色 `0.90` 不透明度、`28dp` 高斯模糊与 `0.45` 模态遮罩；底部悬浮栏 `0.85` / `0.82`），兼顾通透质感与文字清晰可读性，杜绝底层列表透字重影。
 - **完整三语本地化（EN / 简体中文 / 繁體中文）**：全量 UI 页面、弹窗、通知、快捷磁贴与无障碍提示 100% 抽离至三语资源，消除中英混杂，支持设置页一键切换语言并即时刷新界面。
 - **完全解耦的三星定制增强**：所有三星 One UI 专属高刷、省电自适应、硬件与电池管理能力均位于独立包 `moe.shizuku.manager.maxhz`，绝不修改系统 DPI / 分辨率，绝不触碰 USB 调试开关。
+- **酷安同款液态玻璃底栏**：按住/拖动弹出 1.24x 实时放大折射透镜（SDF 边缘折射 + RGB 微色散 + 菲涅尔亮边 + 橡皮筋阻尼 + 欠阻尼回弹），首页/应用/规则页顶部主卡升级为真实边缘折射玻璃，同步上游 Shizuku-Next Android 17 核心修复。
 
 ---
 
@@ -66,7 +67,7 @@
 
 | 分支 | 适用设备与定位 |
 | :--- | :--- |
-| **`main`** | **三星手机版（当前主分支）** — 基于 `Shizuku-Next` 底座的手机端 `v14.0.45-next` 发行版 |
+| **`main`** | **三星手机版（当前主分支）** — 基于 `Shizuku-Next` 底座的手机端 `v14.0.46-next` 发行版 |
 | **`watch`** | **Wear OS 手表版** — 专为 Galaxy Watch 等 Wear OS 设备定制的独立分支 |
 | **`legacy-v13`** | **旧版历史归档** — 旧版 `v13.8.x` 代码完整备份 |
 
@@ -75,12 +76,12 @@
 ## 🔄 升级与安装说明
 
 - **包名**：`moe.shizuku.privileged.api`
-- **版本号**：`v14.0.45-next` (`versionCode = 140045`)
+- **版本号**：`v14.0.46-next` (`versionCode = 140046`)
 - **APK 体积**：约 **3.6 MB**
 - **签名证书 SHA-256**：`b286c0089231030f28025e44de1e019f8969dbc9859191949ce331c4902c35c2`
-- **无缝覆盖升级**：与旧版 `v13.8.x` 保持完全一致的包名与签名密钥，且 `versionCode`（`140045` > `130854`）严格递增，可直接覆盖安装保留原有配置与授权数据：
+- **无缝覆盖升级**：与旧版 `v13.8.x` 保持完全一致的包名与签名密钥，且 `versionCode`（`140046` > `130854`）严格递增，可直接覆盖安装保留原有配置与授权数据：
   ```bash
-  adb install -r releases/Shizuku-Sam-v14.0.45-next.apk
+  adb install -r releases/Shizuku-Sam-v14.0.46-next.apk
   ```
 
 ---

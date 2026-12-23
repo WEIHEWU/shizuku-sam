@@ -13,13 +13,14 @@
 
 ## 📌 Positioning
 
-**Shizuku Sam (`v14.0.45-next`)** is rebuilt cleanly from upstream **[Shizuku-Next](https://github.com/rushiranpise/Shizuku-Next)**:
+**Shizuku Sam (`v14.0.46-next`)** is rebuilt cleanly from upstream **[Shizuku-Next](https://github.com/rushiranpise/Shizuku-Next)**:
 
 - **Untouched Upstream Startup & Keep-Alive Core**: Preserves upstream wireless debugging discovery (`AdbMdns` / `AdbStarter` / `AdbStartWorker`), boot & direct-boot auto-start (`BootCompleteReceiver` / `LockedBootStartService`), Watchdog recovery (`WatchdogService`), and Wi-Fi reconnection logic with zero modifications to core startup directories.
 - **Physically Debloated (~3.6 MB Release APK)**: Completely removes unused upstream `Modules`, `Labs`, Stealth Mode, auto-disable USB debugging, duplicate pairing accessibility service, TV/Watch remnants, and unneeded permissions/resources, shipping only `arm64-v8a` / `armeabi-v7a`.
 - **Miuix + Liquid Glass Anti-Bleed Tuning**: Unified across all 5 tabs and modal dialogs using Miuix (`top.yukonga.miuix.kmp`) and high-opacity frosted glass (`0.92` light / `0.90` dark dialog surfaces, `28dp` blur radius, `0.45` modal scrim; `0.85` / `0.82` floating dock) to eliminate background text bleed-through while keeping a crisp glass aesthetic.
 - **Full Trilingual Localization (English / Simplified Chinese / Traditional Chinese)**: Every screen, dialog, notification, Quick Settings tile, and toast is backed by aligned trilingual string resources with zero hardcoded mixed-language text and instant in-app language switching.
 - **Decoupled Samsung One UI Enhancements**: All Samsung scheduling, adaptive high-Hz, battery protection, and per-app refresh rate features live in an isolated `moe.shizuku.manager.maxhz` package—never touching system DPI/resolution or the USB debugging switch.
+- **Coolapk-Style Liquid Glass Dock**: Press/drag pops out a 1.24x live magnifying refractive lens (SDF edge refraction, RGB dispersion, Fresnel rim, rubber-band clamping, underdamped snap); Home/Apps/Rules hero cards upgraded to real edge-refractive glass; synced upstream Shizuku-Next Android 17 core fixes.
 
 ---
 
@@ -64,7 +65,7 @@
 
 | Branch | Purpose |
 | :--- | :--- |
-| **`main`** | **Samsung Phone Edition (Primary)** — `v14.0.45-next` built on the clean `Shizuku-Next` base |
+| **`main`** | **Samsung Phone Edition (Primary)** — `v14.0.46-next` built on the clean `Shizuku-Next` base |
 | **`watch`** | **Wear OS Watch Edition** — Dedicated branch tailored for Galaxy Watch / Wear OS devices |
 | **`legacy-v13`** | **Legacy Archive** — Full archive of the previous `v13.8.x` codebase |
 
@@ -73,12 +74,12 @@
 ## 🔄 Upgrade & Installation
 
 - **Package ID**: `moe.shizuku.privileged.api`
-- **Version**: `v14.0.45-next` (`versionCode = 140045`)
+- **Version**: `v14.0.46-next` (`versionCode = 140046`)
 - **APK Size**: **~3.6 MB**
 - **Signing Certificate SHA-256**: `b286c0089231030f28025e44de1e019f8969dbc9859191949ce331c4902c35c2`
-- **In-Place Upgrade**: Shares the exact package name and signing key with legacy `v13.8.x` (`140045` > `130854`), allowing direct overwrite without data loss:
+- **In-Place Upgrade**: Shares the exact package name and signing key with legacy `v13.8.x` (`140046` > `130854`), allowing direct overwrite without data loss:
   ```bash
-  adb install -r releases/Shizuku-Sam-v14.0.45-next.apk
+  adb install -r releases/Shizuku-Sam-v14.0.46-next.apk
   ```
 
 ---
