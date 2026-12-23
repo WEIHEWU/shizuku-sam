@@ -27,6 +27,14 @@ import javax.net.ssl.SSLSocket
 
 private const val TAG = "AdbClient"
 
+private const val CONNECT_TIMEOUT_MS = 5_000
+
+/** A peer that accepts and then says nothing must not hold the attempt forever. */
+private const val READ_TIMEOUT_MS = 30_000
+
+/** The largest data length the protocol can carry, so a bad header cannot ask for gigabytes. */
+private const val MAX_DATA_LENGTH = 1024 * 1024
+
 class AdbClient(private val host: String, private val port: Int, private val key: AdbKey) : Closeable {
 
     private lateinit var socket: Socket
@@ -35,18 +43,38 @@ class AdbClient(private val host: String, private val port: Int, private val key
 
     private var useTls = false
 
-    private lateinit var tlsSocket: SSLSocket
-    private lateinit var tlsInputStream: DataInputStream
-    private lateinit var tlsOutputStream: DataOutputStream
+    /** Whether this connection upgraded to TLS, which is what the wireless port asks for. */
+    internal val usesTls: Boolean get() = useTls
 
-    private val inputStream get() = if (useTls) tlsInputStream else plainInputStream
-    private val outputStream get() = if (useTls) tlsOutputStream else plainOutputStream
+    private var tlsSocket: SSLSocket? = null
+    private var tlsInputStream: DataInputStream? = null
+    private var tlsOutputStream: DataOutputStream? = null
+
+    private val inputStream get() = if (useTls) tlsInputStream!! else plainInputStream
+    private val outputStream get() = if (useTls) tlsOutputStream!! else plainOutputStream
 
     fun connect() {
-        val socket = Socket()
-        val address = InetSocketAddress(host, port)
-        socket.connect(address, 5000)
+        // A retry starts from a plain socket. Left over from a failed TLS attempt, useTls and
+        // the TLS streams would send the first command down the old, dead socket.
+        useTls = false
+        tlsSocket = null
+        tlsInputStream = null
+        tlsOutputStream = null
 
+        // Assigned to the field, not a local: close() has to reach the same socket, and a
+        // connection that fails halfway must not leave it open.
+        socket = Socket()
+        try {
+            doConnect()
+        } catch (e: Throwable) {
+            close()
+            throw e
+        }
+    }
+
+    private fun doConnect() {
+        socket.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
+        socket.soTimeout = READ_TIMEOUT_MS
         socket.tcpNoDelay = true
         plainInputStream = DataInputStream(socket.getInputStream())
         plainOutputStream = DataOutputStream(socket.getOutputStream())
@@ -61,12 +89,15 @@ class AdbClient(private val host: String, private val port: Int, private val key
             write(A_STLS, A_STLS_VERSION, 0)
 
             val sslContext = key.sslContext
-            tlsSocket = sslContext.socketFactory.createSocket(socket, host, port, true) as SSLSocket
-            tlsSocket.startHandshake()
+            val tls = sslContext.socketFactory.createSocket(socket, host, port, true) as SSLSocket
+            // Saved before the handshake, so close() can reach it when the handshake fails.
+            tlsSocket = tls
+            tls.soTimeout = READ_TIMEOUT_MS
+            tls.startHandshake()
             Log.d(TAG, "Handshake succeeded.")
 
-            tlsInputStream = DataInputStream(tlsSocket.inputStream)
-            tlsOutputStream = DataOutputStream(tlsSocket.outputStream)
+            tlsInputStream = DataInputStream(tls.inputStream)
+            tlsOutputStream = DataOutputStream(tls.outputStream)
             useTls = true
 
             message = read()
@@ -143,6 +174,9 @@ class AdbClient(private val host: String, private val port: Int, private val key
         val dataLength = buffer.int
         val checksum = buffer.int
         val magic = buffer.int
+        if (dataLength > MAX_DATA_LENGTH) {
+            error("message data length $dataLength is out of range")
+        }
         val data: ByteArray?
         if (dataLength >= 0) {
             data = ByteArray(dataLength)
@@ -170,19 +204,19 @@ class AdbClient(private val host: String, private val port: Int, private val key
         } catch (e: Exception) {
         }
 
-        if (useTls) {
-            try {
-                tlsInputStream.close()
-            } catch (e: Throwable) {
-            }
-            try {
-                tlsOutputStream.close()
-            } catch (e: Throwable) {
-            }
-            try {
-                tlsSocket.close()
-            } catch (e: Exception) {
-            }
+        // Not guarded by useTls: a socket created before a failed handshake never set the flag,
+        // and it still has to be closed.
+        try {
+            tlsInputStream?.close()
+        } catch (e: Throwable) {
+        }
+        try {
+            tlsOutputStream?.close()
+        } catch (e: Throwable) {
+        }
+        try {
+            tlsSocket?.close()
+        } catch (e: Exception) {
         }
     }
 }

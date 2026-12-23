@@ -165,6 +165,7 @@ fun SettingsScreen(
         )
     }
     val wirelessSupported = remember { StartMethodGuard.supportsWirelessDebugging() }
+    var adbFallback by remember { mutableStateOf(ShizukuSettings.getAdbFallback()) }
     var waitForWifi by remember { mutableStateOf(ShizukuSettings.getWaitForWifi()) }
     var forceWireless by remember { mutableStateOf(ShizukuSettings.getForceWirelessDebugging()) }
     val forceWirelessActive = wirelessSupported && forceWireless
@@ -188,13 +189,6 @@ fun SettingsScreen(
             ShizukuSettings.setTcpMode(true)
             tcpMode = true
         }
-    }
-    LaunchedEffect(startMethod, tcpMode) {
-        if (!ShizukuStateMachine.isRunning()) return@LaunchedEffect
-        withContext(Dispatchers.IO) {
-            runCatching { AdbPortPersistence.reconcile(context.applicationContext, startMethod) }
-        }
-        persistAdbPort = ShizukuSettings.getPersistAdbPort()
     }
 
     var tcpPort by remember { mutableStateOf(ShizukuSettings.getTcpPort().toString()) }
@@ -544,6 +538,21 @@ fun SettingsScreen(
                         groupExpanded = startupExpanded,
                         onClick = { startMethodDialog = true }
                     )
+                    if (startMethod == ShizukuSettings.StartMethod.ROOT) {
+                        SwitchItemRow(
+                            isDark = effectiveDark,
+                            icon = painterResource(R.drawable.ic_root_24dp),
+                            iconTint = if (effectiveDark) Color(0xFFFBBF24) else Color(0xFFD97706),
+                            title = stringResource(R.string.settings_adb_fallback),
+                            subtitle = stringResource(R.string.settings_adb_fallback_summary),
+                            checked = adbFallback,
+                            groupExpanded = startupExpanded,
+                            onCheckedChange = { checked ->
+                                ShizukuSettings.setAdbFallback(checked)
+                                adbFallback = checked
+                            }
+                        )
+                    }
                     if (fotaAgentInstalled) {
                         val systemMethodLabel = stringResource(
                             if (systemStartMethod == ShizukuSettings.SYSTEM_START_EXPLOIT) {
@@ -608,13 +617,6 @@ fun SettingsScreen(
                                 }
                                 ShizukuSettings.setForceWirelessDebugging(checked)
                                 forceWireless = checked
-                                if (checked) {
-                                    ShizukuSettings.setStartMethod(ShizukuSettings.StartMethod.WIRELESS_NO_NETWORK)
-                                    startMethod = ShizukuSettings.StartMethod.WIRELESS_NO_NETWORK
-                                } else if (startMethod == ShizukuSettings.StartMethod.WIRELESS_NO_NETWORK) {
-                                    ShizukuSettings.setStartMethod(ShizukuSettings.StartMethod.WIRELESS)
-                                    startMethod = ShizukuSettings.StartMethod.WIRELESS
-                                }
                             }
                         )
                         SwitchItemRow(

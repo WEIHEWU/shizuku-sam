@@ -167,7 +167,7 @@ fun AppRulesScreen(bottomPadding: Dp) {
 
         // 1. 无障碍即时切换引擎卡
         item(key = "instant-switch") {
-            GlassCard(
+            RefractiveGlassCard(
                 isDark = effectiveDark,
                 isBlackNightTheme = isAmoled,
                 tintColor = if (accessibilityAlive) primaryColor else null,

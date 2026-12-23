@@ -1,6 +1,7 @@
 package moe.shizuku.manager.worker
 
 import android.app.Notification
+import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ServiceInfo
 import android.net.NetworkCapabilities
@@ -8,12 +9,13 @@ import android.net.NetworkRequest
 import android.os.Build
 import androidx.work.*
 import java.util.concurrent.TimeUnit
+import moe.shizuku.manager.AppConstants
 import moe.shizuku.manager.ShizukuSettings
 import moe.shizuku.manager.receiver.ShizukuReceiverStarter
 import moe.shizuku.manager.receiver.ShizukuReceiverStarter.WorkerState
 import moe.shizuku.manager.ktx.ensureWorkManager
 import moe.shizuku.manager.start.AdbStartRun
-import moe.shizuku.manager.start.StartTransport
+import moe.shizuku.manager.start.StartRetryRule
 import moe.shizuku.manager.utils.Diag
 import moe.shizuku.manager.utils.EnvironmentUtils
 
@@ -29,19 +31,70 @@ class AdbStartWorker(context: Context, params: WorkerParameters) :
 
     /** The method this start was asked for, so notifications retry the same way. */
     private var requestedMethod = ShizukuSettings.StartMethod.WIRELESS
+    private var forceNormal = false
+    private var generation = 0L
+
+    private fun readRequest() {
+        requestedMethod = inputData.getInt(KEY_START_METHOD, ShizukuSettings.StartMethod.WIRELESS)
+        generation = inputData.getLong(KEY_GENERATION, 0L)
+        val previousAttempts = maxOf(runAttemptCount, ShizukuSettings.getForcedStartAttempts())
+        forceNormal = inputData.getBoolean(KEY_FORCE_NORMAL, false) ||
+            (ShizukuSettings.startsWithoutWifi(requestedMethod) && previousAttempts >= StartRetryRule.FORCED_ATTEMPTS)
+        if (forceNormal) requestedMethod = ShizukuSettings.StartMethod.WIRELESS
+    }
 
     override suspend fun doWork(): Result {
-        requestedMethod = inputData.getInt(KEY_START_METHOD, ShizukuSettings.StartMethod.WIRELESS)
-        val adbRoot = inputData.getBoolean(KEY_ADB_ROOT, false)
-        return when (AdbStartRun(applicationContext, this, adbRoot = adbRoot).execute(requestedMethod)) {
-            AdbStartRun.Outcome.SUCCESS -> Result.success()
-            AdbStartRun.Outcome.RETRY -> Result.retry()
-            AdbStartRun.Outcome.FAILURE -> Result.failure()
+        readRequest()
+        var outcome = attempt()
+        if (outcome == AdbStartRun.Outcome.RETRY && shouldFallBack()) {
+            Diag.info(AppConstants.TAG, "Start without Wi-Fi failed; falling back to normal Wireless debugging")
+            forceNormal = true
+            requestedMethod = ShizukuSettings.StartMethod.WIRELESS
+            outcome = attempt()
         }
+        if (isStopped || ShizukuSettings.getManuallyStopped()) return Result.failure()
+        if (outcome == AdbStartRun.Outcome.RETRY) return Result.retry()
+        ShizukuSettings.setForcedStartAttempts(0)
+        if (outcome == AdbStartRun.Outcome.SUCCESS) return Result.success()
+        cancelStartNotification()
+        return Result.failure()
+    }
+
+    private suspend fun attempt(): AdbStartRun.Outcome {
+        if (forceNormal) {
+            if (isStopped || ShizukuSettings.getManuallyStopped()) return AdbStartRun.Outcome.FAILURE
+            ShizukuSettings.setRunningStartMethod(requestedMethod)
+        }
+        return AdbStartRun(
+            applicationContext,
+            this,
+            adbRoot = inputData.getBoolean(KEY_ADB_ROOT, false),
+            forceNormal = forceNormal,
+            generation = generation
+        ).execute(requestedMethod)
+    }
+
+    private fun shouldFallBack(): Boolean {
+        if (forceNormal || !ShizukuSettings.startsWithoutWifi(requestedMethod) ||
+            isStopped || ShizukuSettings.getManuallyStopped()
+        ) return false
+        val attempts = StartRetryRule.attemptsMade(runAttemptCount, ShizukuSettings.getForcedStartAttempts())
+        ShizukuSettings.setForcedStartAttempts(attempts)
+        if (!StartRetryRule.shouldRetry(forced = true, attemptsMade = attempts)) return true
+        Diag.info(
+            AppConstants.TAG,
+            "Forced wireless start failed (attempt $attempts of ${StartRetryRule.FORCED_ATTEMPTS}); retrying"
+        )
+        return false
+    }
+
+    private fun cancelStartNotification() {
+        (applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+            .cancel(ShizukuReceiverStarter.NOTIFICATION_ID)
     }
 
     override fun notify(state: WorkerState) =
-        ShizukuReceiverStarter.updateNotification(applicationContext, state, requestedMethod)
+        ShizukuReceiverStarter.updateNotification(applicationContext, state, requestedMethod, forceNormal)
 
     override suspend fun promoteToForeground() = setForeground(buildForegroundInfo())
 
@@ -52,7 +105,7 @@ class AdbStartWorker(context: Context, params: WorkerParameters) :
     /** Required for expedited work on Android 11 and lower, where WorkManager runs it in a
      * foreground service. Without it setExpedited crashes before doWork gets a chance. */
     override suspend fun getForegroundInfo(): ForegroundInfo {
-        requestedMethod = inputData.getInt(KEY_START_METHOD, requestedMethod)
+        readRequest()
         return buildForegroundInfo()
     }
 
@@ -78,7 +131,8 @@ class AdbStartWorker(context: Context, params: WorkerParameters) :
         val notification: Notification = ShizukuReceiverStarter.buildNotification(
             applicationContext,
             null,
-            requestedMethod
+            requestedMethod,
+            forceNormal
         )
         return if (Build.VERSION.SDK_INT >= 34) {
             ForegroundInfo(
@@ -94,6 +148,8 @@ class AdbStartWorker(context: Context, params: WorkerParameters) :
     companion object {
         const val KEY_START_METHOD = "start_method"
         const val KEY_ADB_ROOT = "adb_root"
+        const val KEY_FORCE_NORMAL = "force_normal"
+        const val KEY_GENERATION = "start_generation"
 
         /**
          * The unique name the queued start goes under. Named once because three places cancel it:
@@ -112,21 +168,14 @@ class AdbStartWorker(context: Context, params: WorkerParameters) :
             context: Context,
             startMethod: Int = ShizukuSettings.StartMethod.WIRELESS,
             immediate: Boolean = false,
-            adbRoot: Boolean = false
+            adbRoot: Boolean = false,
+            forceNormal: Boolean = false,
+            generation: Long = 0L
         ): Boolean {
             val usbMethod = startMethod == ShizukuSettings.StartMethod.USB
             val cb = Constraints.Builder()
-            // Waiting for a network is only worth it when the start has no other way to
-            // reach the port: a wireless start needs one to find the TLS port over mDNS,
-            // while a classic port that TCP mode keeps open needs nothing, and a start
-            // that has one would sit on this constraint forever on a device with no Wi-Fi.
-            // `immediate` (a start the user asked for) skips the wait either way: they get
-            // an answer now instead of a job that sits there.
-            val needsNetwork = StartTransport.wifiRequired(
-                EnvironmentUtils.getAdbTcpPort(),
-                ShizukuSettings.getTcpMode(),
-                ShizukuSettings.getForceWirelessDebugging()
-            )
+            val withoutNetwork = !forceNormal && ShizukuSettings.startsWithoutWifi(startMethod)
+            val needsNetwork = !usbMethod && EnvironmentUtils.isWifiRequired(forceWireless = withoutNetwork)
             if (needsNetwork && !immediate && !EnvironmentUtils.isWifiConnected()) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     val networkRequest = NetworkRequest.Builder()
@@ -140,9 +189,15 @@ class AdbStartWorker(context: Context, params: WorkerParameters) :
             }
             val constraints = cb.build()
 
+            if (!forceNormal) {
+                ShizukuSettings.setForcedStartAttempts(0)
+            }
+
             val inputData = workDataOf(
                 KEY_START_METHOD to startMethod,
-                KEY_ADB_ROOT to adbRoot
+                KEY_ADB_ROOT to adbRoot,
+                KEY_FORCE_NORMAL to forceNormal,
+                KEY_GENERATION to generation
             )
 
             val requestBuilder = OneTimeWorkRequestBuilder<AdbStartWorker>()

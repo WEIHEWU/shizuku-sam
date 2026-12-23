@@ -10,18 +10,24 @@ import android.os.IBinder
 import android.util.Log
 import android.widget.Toast
 import androidx.lifecycle.Observer
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import moe.shizuku.manager.MainActivity
 import moe.shizuku.manager.R
 import moe.shizuku.manager.ShizukuSettings
-import moe.shizuku.manager.AppConstants
+import moe.shizuku.manager.receiver.ShizukuReceiverStarter
 import rikka.core.ktx.unsafeLazy
 import java.net.ConnectException
 
 @TargetApi(Build.VERSION_CODES.R)
 class AdbPairingService : Service() {
+
+    // Cancelled with the service, so a pairing whose notification was dismissed does not
+    // finish later and start the server behind the user's back.
+    private val pairScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     companion object {
 
@@ -34,7 +40,6 @@ class AdbPairingService : Service() {
         private const val stopRequestId = 2
         private const val retryRequestId = 3
         private const val launchRequestId = 4
-        private const val startRequestId = 5
         private const val startAction = "start"
         private const val stopAction = "stop"
         private const val replyAction = "reply"
@@ -156,6 +161,7 @@ class AdbPairingService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        pairScope.cancel()
         stopSearch()
     }
 
@@ -165,7 +171,7 @@ class AdbPairingService : Service() {
     }
 
     private fun onInput(code: String, host: String, port: Int): Notification {
-        GlobalScope.launch(Dispatchers.IO) {
+        pairScope.launch(Dispatchers.IO) {
             val key = try {
                 AdbKey(PreferenceAdbKeyStore(ShizukuSettings.getPreferences()), "shizuku")
             } catch (e: Throwable) {
@@ -173,8 +179,8 @@ class AdbPairingService : Service() {
                 return@launch
             }
 
-            AdbPairingClient(host, port, code, key).runCatching {
-                start()
+            runCatching {
+                AdbPairingClient(host, port, code, key).use { it.start() }
             }.onFailure {
                 handleResult(false, it)
             }.onSuccess {
@@ -198,6 +204,17 @@ class AdbPairingService : Service() {
             text = getString(R.string.notification_adb_pairing_succeed_text)
 
             stopSearch()
+
+            // The device accepted this app's key, so the Pair button goes away, and the
+            // pairing was the only step between the user and a start: make it here rather
+            // than ask for another tap on a Start the notification used to offer.
+            ShizukuSettings.setAdbPaired(true)
+            ShizukuReceiverStarter.start(
+                this,
+                reason = "pairing-notification",
+                startMethod = ShizukuSettings.StartMethod.WIRELESS,
+                replaceInFlight = true
+            )
         } else {
             title = getString(R.string.notification_adb_pairing_failed_title)
 
@@ -235,7 +252,6 @@ class AdbPairingService : Service() {
                         addAction(retryNotificationAction)
                     } else {
                         setContentIntent(launchPendingIntent)
-                        addAction(startNotificationAction)
                         setAutoCancel(true)
                     }
                 }
@@ -258,22 +274,6 @@ class AdbPairingService : Service() {
         PendingIntent.getActivity(
             this, launchRequestId, launchIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-    }
-
-    private val startNotificationAction by unsafeLazy {
-        val startIntent = Intent(launchIntent)
-            .putExtra(AppConstants.EXTRA_START_SERVICE_VIA_WADB, true)
-
-        val pendingIntent = PendingIntent.getActivity(
-            this, startRequestId, startIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        Notification.Action.Builder(
-            null,
-            getString(R.string.home_root_button_start),
-            pendingIntent
-        )
-            .build()
     }
 
     private val stopNotificationAction by unsafeLazy {

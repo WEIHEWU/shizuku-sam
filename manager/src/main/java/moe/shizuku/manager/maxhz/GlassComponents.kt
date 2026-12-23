@@ -4,6 +4,18 @@ import android.os.Build
 import android.view.Window
 import android.view.WindowManager
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import com.kyant.backdrop.backdrops.rememberCanvasBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.highlight.HighlightStyle
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.animation.AnimatedVisibility
@@ -55,6 +67,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedback
@@ -121,7 +134,7 @@ fun GlassCard(
             ),
         shape = cardShape,
         color = Color.Transparent,
-        border = BorderStroke(1.dp, hairline),
+        border = BorderStroke(1.dp, fresnelBorderBrush(dark, tintColor)),
         shadowElevation = 0.dp,
         tonalElevation = 0.dp
     ) {
@@ -139,6 +152,104 @@ fun GlassCard(
             Column(modifier = Modifier.fillMaxWidth()) {
                 content()
             }
+        }
+    }
+}
+
+/**
+ * 135° 菲涅尔高光细边（零 GraphicsLayer / 零 RuntimeShader 的纯 Brush）：
+ * 左上镜面高光 → 中段细线 → 右下弱反光。
+ */
+internal fun fresnelBorderBrush(isDark: Boolean, accentColor: Color? = null): Brush {
+    val highlight = accentColor?.copy(alpha = if (isDark) 0.60f else 0.50f)
+        ?: Color.White.copy(alpha = if (isDark) 0.34f else 0.95f)
+    val mid = Color.White.copy(alpha = if (isDark) 0.10f else 0.55f)
+    val counter = Color.White.copy(alpha = if (isDark) 0.18f else 0.75f)
+    return Brush.linearGradient(
+        0f to highlight,
+        0.45f to mid,
+        1f to counter,
+        start = Offset.Zero,
+        end = Offset.Infinite
+    )
+}
+
+/**
+ * 带真实 AGSL 边缘折射 + 45° 菲涅尔高光的顶部主卡（每屏至多 1 张，禁止用于 LazyColumn 列表行）。
+ * 采样源为零 GraphicsLayer 的 CanvasBackdrop，不递归采样页面 LayerBackdrop。
+ */
+@Composable
+fun RefractiveGlassCard(
+    modifier: Modifier = Modifier.fillMaxWidth(),
+    isDark: Boolean = LocalIsDarkTheme.current,
+    isBlackNightTheme: Boolean = LocalAmoledTheme.current,
+    cornerRadius: Dp = GlassRadii.Card,
+    tintColor: Color? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val dark = isDark || isBlackNightTheme
+    val cardBgColor = when {
+        tintColor != null -> tintColor.copy(alpha = if (dark) 0.25f else 0.15f)
+        isBlackNightTheme -> TitaniumBlack.Card
+        dark -> TitaniumDark.Card
+        else -> GlassLight.Card
+    }
+    val sheenAlpha = if (dark) TitaniumDark.SheenAlpha else GlassLight.SheenAlpha
+    val cardShape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val accent = tintColor ?: MaterialTheme.colorScheme.primary
+    val ambientDraw: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit =
+        remember(dark, accent) {
+            {
+                drawRect(
+                    Brush.linearGradient(
+                        listOf(
+                            accent.copy(alpha = 0.10f),
+                            Color.Transparent,
+                            Color.White.copy(alpha = 0.04f)
+                        )
+                    )
+                )
+            }
+        }
+    val backdrop = rememberCanvasBackdrop(ambientDraw)
+    val glassOn = LocalGlassEnabled.current
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .drawBackdrop(
+                backdrop = backdrop,
+                shape = { cardShape },
+                effects = {
+                    if (glassOn) {
+                        lens(
+                            refractionHeight = 14.dp.toPx(),
+                            refractionAmount = 12.dp.toPx(),
+                            depthEffect = false,
+                            chromaticAberration = false
+                        )
+                    }
+                },
+                highlight = {
+                    Highlight(
+                        width = 1.dp,
+                        style = HighlightStyle.Default(angle = 45f, falloff = 1.25f)
+                    )
+                },
+                shadow = null,
+                onDrawSurface = {
+                    drawRect(cardBgColor)
+                    drawRect(
+                        Brush.verticalGradient(
+                            0f to Color.White.copy(alpha = sheenAlpha),
+                            0.5f to Color.Transparent
+                        )
+                    )
+                }
+            )
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            content()
         }
     }
 }
@@ -172,23 +283,8 @@ fun GlassPillButton(
     val bgBrush = when {
         prominentTint != null -> {
             val alphaScale = if (enabled) 1f else 0.45f
-            if (isDark) {
-                Brush.horizontalGradient(
-                    listOf(
-                        prominentTint.copy(alpha = 0.42f * alphaScale),
-                        prominentTint.copy(alpha = 0.72f * alphaScale),
-                        prominentTint.copy(alpha = 0.58f * alphaScale)
-                    )
-                )
-            } else {
-                Brush.horizontalGradient(
-                    listOf(
-                        prominentTint.copy(alpha = 0.82f * alphaScale),
-                        prominentTint.copy(alpha = 0.96f * alphaScale),
-                        prominentTint.copy(alpha = 0.86f * alphaScale)
-                    )
-                )
-            }
+            val tonal = prominentTint.copy(alpha = (if (isDark) 0.62f else 0.92f) * alphaScale)
+            Brush.verticalGradient(listOf(tonal, tonal))
         }
         style is GlassButtonStyle.Danger -> {
             val dangerFill = if (isDark) Color(0x38EF4444) else Color(0x22DC2626)
@@ -199,11 +295,18 @@ fun GlassPillButton(
             Brush.verticalGradient(listOf(regularFill, regularFill))
         }
     }
-    val borderColor = when {
-        prominentTint != null -> if (isDark) prominentTint.copy(alpha = if (enabled) 0.65f else 0.30f) else Color(0xCCFFFFFF)
-        style is GlassButtonStyle.Danger -> if (isDark) Color(0x66F87171) else Color(0x55DC2626)
-        else -> if (isDark) TitaniumDark.Hairline else GlassLight.Hairline
+    val borderBrush: Brush = when {
+        prominentTint != null -> fresnelBorderBrush(isDark, prominentTint)
+        style is GlassButtonStyle.Danger -> SolidColor(if (isDark) Color(0x66F87171) else Color(0x55DC2626))
+        else -> fresnelBorderBrush(isDark)
     }
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.965f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 550f),
+        label = "pillPress"
+    )
     val textColor = when {
         prominentTint != null -> Color.White.copy(alpha = if (enabled) 1f else 0.55f)
         style is GlassButtonStyle.Danger -> if (isDark) Color(0xFFFCA5A5) else Color(0xFFDC2626)
@@ -213,6 +316,10 @@ fun GlassPillButton(
 
     Box(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
             .defaultMinSize(minHeight = 42.dp)
             .clip(pillShape)
             .background(bgBrush)
@@ -222,8 +329,12 @@ fun GlassPillButton(
                     0.6f to Color.Transparent
                 )
             )
-            .border(1.dp, borderColor, pillShape)
-            .clickable(enabled = enabled) {
+            .border(1.dp, borderBrush, pillShape)
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                enabled = enabled
+            ) {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
             }
@@ -621,7 +732,11 @@ fun StatusTile(
         modifier
             .clip(tileShape)
             .background(tileBgColor)
-            .border(1.dp, tileBorder, tileShape)
+            .border(
+                1.dp,
+                if (isAccent && ok) SolidColor(tileBorder) else fresnelBorderBrush(isDark),
+                tileShape
+            )
             .padding(horizontal = 10.dp, vertical = 9.dp)
     ) {
         Text(
@@ -813,7 +928,7 @@ fun GlassDialogSurface(
                 ),
             shape = dialogShape,
             color = dialogBgColor,
-            border = BorderStroke(1.dp, dialogStrokeColor)
+            border = BorderStroke(1.dp, fresnelBorderBrush(effectiveDark))
         ) {
             Box(
                 modifier = Modifier

@@ -62,6 +62,7 @@ import moe.shizuku.manager.maxhz.GlassButtonStyle
 import moe.shizuku.manager.maxhz.GlassCard
 import moe.shizuku.manager.maxhz.GlassOutlinedTextField
 import moe.shizuku.manager.maxhz.GlassPillButton
+import moe.shizuku.manager.maxhz.RefractiveGlassCard
 import moe.shizuku.manager.maxhz.SectionHeader
 import moe.shizuku.manager.maxhz.SwitchItemRow
 import moe.shizuku.manager.receiver.ShizukuReceiverStarter
@@ -342,7 +343,7 @@ fun AppsScreen(
             }
         } else {
             item(key = "apps-controls") {
-                GlassCard(
+                RefractiveGlassCard(
                     isDark = effectiveDark,
                     isBlackNightTheme = isAmoled,
                     cornerRadius = 20.dp

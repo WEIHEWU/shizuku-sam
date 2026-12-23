@@ -26,21 +26,14 @@ import moe.shizuku.manager.utils.runShellCommand
  * The local package manager is the fallback rather than the starting point: on a phone with no
  * Shizuku running there is nothing else, and a short list beats no list.
  */
+class RemovedPackageInfo(val removedUser: Int) : PackageInfo()
+
 object InstalledPackages {
 
     private const val TAG = "InstalledPackages"
 
-    /**
-     * The installed packages matching [flags], from the shell when it is up.
-     *
-     * A shell that answers with nothing is treated as a shell that could not answer, not as a
-     * device with nothing installed, which is why the fallback looks at both - the two are the
-     * same answer from this side and only one of them is true.
-     */
     fun all(context: Context, flags: Int): List<PackageInfo> {
-        val fromShell = ShizukuSystemApis.getInstalledPackagesAsShell(
-            flags.toLong(), UserHandleCompat.myUserId()
-        )
+        val fromShell = shellAllUsers(flags)
         if (fromShell.isNotEmpty()) return fromShell
 
         Diag.info(TAG, "no shell to list the packages, asking this app's own")
@@ -50,39 +43,44 @@ object InstalledPackages {
             .getOrDefault(emptyList())
     }
 
-    /**
-     * The installed packages for every Android user, from the shell.
-     *
-     * A work profile can hold the same package name as the main user, so the rows are keyed by
-     * the uid as well as the name. The current user's list is the fallback when the shell is not
-     * up, because there is nothing else to ask.
-     */
-    fun allUsers(context: Context, flags: Int): List<PackageInfo> {
-        if (!ShizukuStateMachine.isRunning()) return all(context, flags)
+    fun allUsers(context: Context, flags: Int): List<PackageInfo> = all(context, flags)
+
+    private fun shellAllUsers(flags: Int): List<PackageInfo> {
+        if (!ShizukuStateMachine.isRunning()) return emptyList()
 
         val seen = mutableSetOf<String>()
         val packages = mutableListOf<PackageInfo>()
         ShizukuSystemApis.getUsers().forEach { user ->
             ShizukuSystemApis.getInstalledPackagesAsShell(flags.toLong(), user.id).forEach { pi ->
-                val uid = pi.applicationInfo?.uid ?: return@forEach
+                val uid = pi.applicationInfo?.uid
+                if (uid == null) {
+                    val removed = RemovedPackageInfo(user.id)
+                    removed.packageName = pi.packageName
+                    removed.versionName = pi.versionName
+                    removed.versionCode = pi.versionCode
+                    removed.firstInstallTime = pi.firstInstallTime
+                    removed.lastUpdateTime = pi.lastUpdateTime
+                    if (seen.add("${pi.packageName}#removed@${user.id}")) packages += removed
+                    return@forEach
+                }
                 if (seen.add("${pi.packageName}#$uid")) packages += pi
             }
         }
-        return packages.ifEmpty { all(context, flags) }
+        return packages
     }
 
-    /**
-     * One package, or null when neither side knows it.
-     *
-     * For the callers that already have a package name - the detail screens - and need its record
-     * rather than the whole list.
-     */
-    fun one(context: Context, packageName: String, flags: Int): PackageInfo? {
+    fun one(
+        context: Context,
+        packageName: String,
+        flags: Int,
+        userId: Int = UserHandleCompat.myUserId()
+    ): PackageInfo? {
         val fromShell = ShizukuSystemApis.getPackageInfoAsShell(
-            packageName, flags.toLong(), UserHandleCompat.myUserId()
+            packageName, flags.toLong(), userId
         )
         if (fromShell != null) return fromShell
 
+        if (userId != UserHandleCompat.myUserId()) return null
         return runCatching { context.packageManager.getPackageInfo(packageName, flags) }.getOrNull()
     }
 

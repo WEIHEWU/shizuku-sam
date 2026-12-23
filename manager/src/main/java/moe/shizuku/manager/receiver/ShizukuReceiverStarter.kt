@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -15,16 +16,22 @@ import com.topjohnwu.superuser.Shell
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicLong
 import moe.shizuku.manager.R
 import moe.shizuku.manager.AppConstants
+import moe.shizuku.manager.ShizukuApplication
+import moe.shizuku.manager.ShizukuManagerProvider
 import moe.shizuku.manager.ShizukuSettings
 import moe.shizuku.manager.adb.AdbRoot
 import moe.shizuku.manager.start.StartFailureKind
 import moe.shizuku.manager.service.WatchdogGuard
 import moe.shizuku.manager.start.StartStatusReporter
 import moe.shizuku.manager.start.StartMethodGuard
-import moe.shizuku.manager.start.StartTransport
+import moe.shizuku.manager.start.stopShizuku
 import moe.shizuku.manager.start.canWriteSecureSettings
 import moe.shizuku.manager.start.needsWriteSecureSettingsFor
 import moe.shizuku.manager.start.startMethodLabelRes
@@ -42,6 +49,7 @@ import moe.shizuku.manager.start.AdbStartRun
 import moe.shizuku.manager.worker.AdbStartWorker
 import moe.shizuku.manager.utils.BootTimeline
 import moe.shizuku.manager.utils.Diag
+import rikka.shizuku.Shizuku
 
 object ShizukuReceiverStarter {
 
@@ -50,6 +58,109 @@ object ShizukuReceiverStarter {
 
     /** Root starts probe a shell and may wait for adbd to come back; never on the caller's thread. */
     private val rootScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val probeGeneration = AtomicLong()
+    @Volatile private var rootProbeSince: Long? = null
+    @Volatile private var joinedAfterUnlock = false
+    internal val probingRoot get() = rootProbeSince != null
+    @Volatile private var pendingRootStop: Pair<Long, Int>? = null
+    @Volatile private var activeRootPid: Pair<Long, Int>? = null
+    @Volatile private var cancelledGeneration = -1L
+
+    private const val SHELL_UID = 2000
+    private val adbStopLock = Any()
+    @Volatile private var pendingAdbStop: Pair<Long, Int?>? = null
+    @Volatile private var activeAdbSent = -1L
+    @Volatile private var activeAdbPid: Pair<Long, Int>? = null
+
+    // Opening a port and checking Root can both finish after Stop or a replacement.
+    @Synchronized
+    internal fun beginRequest(root: Boolean = false): Long {
+        val generation = probeGeneration.incrementAndGet()
+        rootProbeSince = if (root) SystemClock.elapsedRealtime() else null
+        joinedAfterUnlock = false
+        // A new permitted request supersedes a stop kept for a root server not up yet.
+        pendingRootStop = null
+        activeRootPid = null
+        synchronized(adbStopLock) {
+            pendingAdbStop = null
+            activeAdbSent = -1L
+            activeAdbPid = null
+        }
+        return generation
+    }
+
+    // A probe may have started since the watchdog scheduled its direct USB restart.
+    @Synchronized
+    internal fun beginWatchdogStart(): Long? {
+        if (AdbStartRun.startInProgress() || ShizukuSettings.getManuallyStopped()) return null
+        return beginRequest()
+    }
+
+    @Synchronized
+    internal fun cancelRequest() {
+        val generation = probeGeneration.get()
+        cancelledGeneration = generation
+        rootProbeSince = null
+        // The starter may already be running. Keep its child so a late binder is stopped.
+        activeRootPid?.takeIf { it.first == generation }?.let { pendingRootStop = it }
+        if (!ShizukuStateMachine.isRunning()) {
+            synchronized(adbStopLock) {
+                if (activeAdbSent == generation) {
+                    pendingAdbStop = generation to
+                        activeAdbPid?.takeIf { it.first == generation }?.second
+                }
+            }
+        }
+    }
+
+    @Synchronized
+    private fun endRootProbe(generation: Long, lockedFailure: Boolean = false): Boolean {
+        if (!isCurrentRequest(generation)) return false
+        // An unlocked caller joined the Direct Boot probe. Keep its place for one retry.
+        if (lockedFailure && joinedAfterUnlock) {
+            StartStatusReporter.starting(ShizukuSettings.StartMethod.ROOT)
+            return true
+        }
+        rootProbeSince = null
+        return false
+    }
+
+    // The ADB starter may have been sent before Stop or a replacement. Keep its request
+    // generation and child pid so a late binder can be matched and stopped once.
+    internal fun onAdbStarterSent(generation: Long) {
+        if (generation <= 0L) return
+        synchronized(adbStopLock) {
+            if (probeGeneration.get() != generation) return
+            activeAdbSent = generation
+            activeAdbPid = null
+            if (cancelledGeneration == generation) {
+                pendingAdbStop = generation to null
+            }
+        }
+    }
+
+    internal fun onAdbServerPid(generation: Long, pid: Int) {
+        if (generation <= 0L) return
+        val armed = synchronized(adbStopLock) {
+            if (probeGeneration.get() != generation) return
+            if (activeAdbSent == generation) activeAdbPid = generation to pid
+            if (pendingAdbStop?.first == generation) {
+                pendingAdbStop = generation to pid
+                true
+            } else false
+        }
+        if (armed && ShizukuStateMachine.isRunning()) {
+            rootScope.launch(Dispatchers.Main) {
+                handleCancelledAdb(ShizukuApplication.appContext)
+            }
+        }
+    }
+
+    internal fun isCurrentRequest(generation: Long) =
+        probeGeneration.get() == generation && cancelledGeneration != generation
+
+    private fun isCurrentStart(generation: Long) =
+        isCurrentRequest(generation) && !ShizukuSettings.getManuallyStopped()
 
     enum class WorkerState {
         AWAITING_WIFI,
@@ -113,50 +224,54 @@ object ShizukuReceiverStarter {
         // Asked before anything is marked or queued: a request that is only joining a start
         // must leave the watchdog's guard, the running method and the status card as that start
         // set them.
-        val inFlightAgeMs = AdbStartRun.inFlightAgeMs()
-            ?: ShizukuStateMachine.startingAgeMs()?.takeIf { it < ShizukuStateMachine.STARTING_GRACE_MS }
-        val binderAlive = UserHandleCompat.myUserId() > 0 ||
-            ShizukuStateMachine.update() == ShizukuStateMachine.State.RUNNING
+        // Asked of the binder on every user. A non-owner user is not proof that a server runs:
+        // the manager in a work profile can see the binder too.
+        val binderAlive = ShizukuStateMachine.update() == ShizukuStateMachine.State.RUNNING
         // Before the first unlock nothing below may touch WorkManager: its database is in storage
         // that cannot be read yet, and asking for it takes the process down. A wireless start is
         // made in the foreground service instead; any other waits for the unlock to ask again.
         val userUnlocked = context.isUserUnlockedCompat()
-        val decision = decideStart(
-            binderAlive,
-            forceStart,
-            userInitiated,
-            startInFlight = inFlightAgeMs != null,
-            userUnlocked = userUnlocked,
-            // A USB start has the classic port to reach or it has nothing: the port that is
-            // already there is what makes it a locked start rather than one waiting for a cable.
-            canStartLocked = canStartBeforeUnlock(
-                startMethod,
-                classicPortOpen = EnvironmentUtils.getAdbTcpPort() > 0
-            ),
-            replaceInFlight = replaceInFlight
-        )
-        when (decision) {
-            StartDecision.IGNORE_RUNNING -> {
-                Diag.info(AppConstants.TAG, "Start ignored: the service is already running")
-                return
+        // A USB start has the classic port to reach or it has nothing: the port that is
+        // already there is what makes it a locked start rather than one waiting for a cable.
+        val canStartLocked = canStartBeforeUnlock(startMethod, EnvironmentUtils.getAdbTcpPort() > 0)
+        val decision: StartDecision
+        // Reserve the probe before returning to the caller. The Binder grace starts at dispatch.
+        val generation = synchronized(this) {
+            val inFlightAgeMs = rootProbeSince?.let { SystemClock.elapsedRealtime() - it }
+                ?: AdbStartRun.inFlightAgeMs()
+                ?: ShizukuStateMachine.startingAgeMs()?.takeIf { it < ShizukuStateMachine.STARTING_GRACE_MS }
+            decision = decideStart(
+                binderAlive, forceStart, userInitiated,
+                startInFlight = inFlightAgeMs != null,
+                userUnlocked = userUnlocked,
+                canStartLocked = canStartLocked,
+                replaceInFlight = replaceInFlight
+            )
+            when (decision) {
+                StartDecision.IGNORE_RUNNING -> {
+                    Diag.info(AppConstants.TAG, "Start ignored: the service is already running")
+                    return
+                }
+                StartDecision.JOIN_IN_FLIGHT -> {
+                    if (probingRoot && userUnlocked) joinedAfterUnlock = true
+                    Diag.info(
+                        AppConstants.TAG,
+                        "Start requested by $reason joined the one already in flight " +
+                            "(${(inFlightAgeMs ?: 0L) / 1000} s old)"
+                    )
+                    return
+                }
+                StartDecision.DEFER_UNTIL_UNLOCK -> {
+                    Diag.info(
+                        AppConstants.TAG,
+                        "Start requested by $reason deferred: the user has not unlocked yet and " +
+                            "method $startMethod cannot start before that" + BootTimeline.suffix()
+                    )
+                    return
+                }
+                StartDecision.START, StartDecision.START_LOCKED ->
+                    beginRequest(root = startMethod == ShizukuSettings.StartMethod.ROOT)
             }
-            StartDecision.JOIN_IN_FLIGHT -> {
-                Diag.info(
-                    AppConstants.TAG,
-                    "Start requested by $reason joined the one already in flight " +
-                        "(${(inFlightAgeMs ?: 0L) / 1000} s old)"
-                )
-                return
-            }
-            StartDecision.DEFER_UNTIL_UNLOCK -> {
-                Diag.info(
-                    AppConstants.TAG,
-                    "Start requested by $reason deferred: the user has not unlocked yet and " +
-                        "method $startMethod cannot start before that" + BootTimeline.suffix()
-                )
-                return
-            }
-            StartDecision.START, StartDecision.START_LOCKED -> Unit
         }
         val lockedStart = decision == StartDecision.START_LOCKED
 
@@ -168,13 +283,16 @@ object ShizukuReceiverStarter {
         // not send its starter", and the second starter is the one that kills the first one's
         // server.
         if (decision == StartDecision.START && LockedBootStartService.isRunning()) {
+            endRootProbe(generation)
             LockedBootStartService.cancelRun("replaced by a restart requested by $reason") {
+                if (!isCurrentStart(generation)) return@cancelRun
                 start(
                     context,
                     forceStart,
                     userInitiated,
                     startMethod,
-                    "$reason (after cancelling the start begun before the unlock)"
+                    "$reason (after cancelling the start begun before the unlock)",
+                    replaceInFlight
                 )
             }
             return
@@ -203,9 +321,36 @@ object ShizukuReceiverStarter {
         // Not asked before the unlock: the guard exists to fall back when root has gone, and it
         // answers by spawning a shell. A locked start is made with the method as it is asked for,
         // and [rootStart] says so itself when root is not there, which is the same answer.
-        val method = if (lockedStart) startMethod else StartMethodGuard.resolve(startMethod)
+        if (startMethod == ShizukuSettings.StartMethod.ROOT) {
+            // Probing root spawns a shell, and a tap or a broadcast reaches this on the main
+            // thread. Resolved where the root start itself runs.
+            StartStatusReporter.starting(startMethod)
+            rootStart(context, userInitiated, lockedStart, generation, forceStart)
+            return
+        }
 
-        StartStatusReporter.starting()
+        startResolved(
+            context,
+            if (lockedStart) startMethod else StartMethodGuard.resolve(startMethod),
+            userInitiated,
+            lockedStart,
+            generation
+        )
+    }
+
+    /** The part of a start after its method is known. Split out because the root probe can wait. */
+    private fun startResolved(
+        context: Context,
+        @ShizukuSettings.StartMethod requested: Int,
+        userInitiated: Boolean,
+        lockedStart: Boolean,
+        generation: Long
+    ) {
+        // Pin the preference once, before the locked service and the worker paths diverge.
+        val method = if (ShizukuSettings.startsWithoutWifi(requested)) {
+            ShizukuSettings.StartMethod.WIRELESS_NO_NETWORK
+        } else requested
+        StartStatusReporter.starting(method)
 
         // Remember how this launch was started: the status card and the notification
         // report the method the server is actually running under, which isn't always
@@ -213,9 +358,8 @@ object ShizukuReceiverStarter {
         ShizukuSettings.setRunningStartMethod(method)
 
         when (method) {
-            ShizukuSettings.StartMethod.ROOT -> rootStart(context, userInitiated, lockedStart)
             ShizukuSettings.StartMethod.SYSTEM -> systemStart(context)
-            else -> adbStart(context, userInitiated, method, lockedStart)
+            else -> adbStart(context, userInitiated, method, lockedStart, generation = generation)
         }
     }
 
@@ -251,7 +395,8 @@ object ShizukuReceiverStarter {
         userInitiated: Boolean,
         startMethod: Int,
         lockedStart: Boolean = false,
-        adbRoot: Boolean = false
+        adbRoot: Boolean = false,
+        generation: Long = 0L
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R
             && !EnvironmentUtils.isTelevision()
@@ -302,11 +447,7 @@ object ShizukuReceiverStarter {
         // as an intent went ahead, since an unattended start is never refused (issue #79).
         val withoutNetwork = startMethod == ShizukuSettings.StartMethod.WIRELESS_NO_NETWORK
         val wirelessStart = startMethod == ShizukuSettings.StartMethod.WIRELESS || withoutNetwork
-        val needsNetwork = wirelessStart && StartTransport.wifiRequired(
-            EnvironmentUtils.getAdbTcpPort(),
-            ShizukuSettings.getTcpMode(),
-            ShizukuSettings.getForceWirelessDebugging() || withoutNetwork
-        )
+        val needsNetwork = wirelessStart && EnvironmentUtils.isWifiRequired(forceWireless = withoutNetwork)
         if (userInitiated && needsNetwork && !hasWifi && !television) {
             StartStatusReporter.failed(
                 context.getString(R.string.start_failed_wifi_required),
@@ -332,7 +473,7 @@ object ShizukuReceiverStarter {
                 )
                 return
             }
-            if (!LockedBootStartService.start(context, startMethod)) {
+            if (!LockedBootStartService.start(context, startMethod, generation)) {
                 StartStatusReporter.clear()
             }
             return
@@ -342,7 +483,8 @@ object ShizukuReceiverStarter {
                 context,
                 startMethod = startMethod,
                 immediate = immediate,
-                adbRoot = adbRoot
+                adbRoot = adbRoot,
+                generation = generation
             )
         ) {
             StartStatusReporter.failed(context.getString(R.string.start_failed))
@@ -353,7 +495,8 @@ object ShizukuReceiverStarter {
         // reads after a tap that already worked.
         updateNotification(
             context,
-            if (needsNetwork && !immediate) WorkerState.AWAITING_WIFI else WorkerState.RUNNING
+            if (needsNetwork && !immediate) WorkerState.AWAITING_WIFI else WorkerState.RUNNING,
+            startMethod
         )
     }
 
@@ -376,7 +519,66 @@ object ShizukuReceiverStarter {
      * server the platform took away again, both run after the binder appears.
      */
     fun onServerRunning(context: Context) {
+        rootScope.launch(Dispatchers.Main) {
+            stopCancelledRoot(context)
+            if (!handleCancelledAdb(context)) {
+                synchronized(adbStopLock) {
+                    activeAdbSent = -1L
+                    activeAdbPid = null
+                }
+            }
+        }
         if (AdbStartRun.inFlight) return
+        cancelAdbStart(context)
+    }
+
+    // Stop cannot recall a dispatched command. Its binder can arrive after the UI timeout.
+    // Consume the cancellation once on the main thread, only for the child the starter forked.
+    private fun stopCancelledRoot(context: Context) {
+        val (generation, pid) = pendingRootStop ?: return
+        if (probeGeneration.get() != generation) {
+            pendingRootStop = null
+            return
+        }
+        if (!ShizukuStateMachine.isRunning()) return
+        // Keep the marker until the provider has recorded the sender; a later RUNNING
+        // transition can still match it.
+        val sender = ShizukuManagerProvider.lastSender ?: return
+        pendingRootStop = null
+        if (sender.uid == 0 && sender.pid == pid && sender.binder === Shizuku.getBinder()) {
+            stopShizuku(context)
+        }
+    }
+
+    // A Stop that arrives after the ADB starter was sent must still stop the child it
+    // starts. Match the child pid from the starter output to the binder sender once; if
+    // that output was lost, the shell or root sender and current binder are enough.
+    private fun handleCancelledAdb(context: Context): Boolean {
+        val pending = synchronized(adbStopLock) { pendingAdbStop } ?: return false
+        val generation = pending.first
+        if (probeGeneration.get() != generation) {
+            synchronized(adbStopLock) {
+                if (pendingAdbStop === pending) pendingAdbStop = null
+            }
+            return true
+        }
+        if (!ShizukuStateMachine.isRunning()) return true
+        val pid = pending.second
+        val sender = ShizukuManagerProvider.lastSender ?: return true
+        synchronized(adbStopLock) {
+            if (pendingAdbStop === pending) pendingAdbStop = null
+            activeAdbSent = -1L
+            activeAdbPid = null
+        }
+        if ((sender.uid == 0 || sender.uid == SHELL_UID) &&
+            (pid == null || sender.pid == pid) && sender.binder === Shizuku.getBinder()
+        ) {
+            stopShizuku(context)
+        }
+        return true
+    }
+
+    internal fun cancelAdbStart(context: Context) {
         // Nothing can be queued before the unlock, and asking WorkManager for its instance then is
         // an exception (a process that woke without credential storage has none). The notification
         // is still ours to take down.
@@ -391,8 +593,9 @@ object ShizukuReceiverStarter {
 
     fun buildNotification(
         context: Context,
-        msg: String? = null,
-        @ShizukuSettings.StartMethod startMethod: Int = ShizukuSettings.getStartMethod()
+        msg: String?,
+        @ShizukuSettings.StartMethod startMethod: Int,
+        forceNormal: Boolean = false
     ): Notification {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createChannelCompat(
@@ -409,11 +612,14 @@ object ShizukuReceiverStarter {
         val attemptNowIntent = Intent(context, NotifAttemptReceiver::class.java)
             // Keep the retry on the same method the start used.
             .putExtra(AppConstants.EXTRA_START_METHOD, startMethod)
+            .putExtra(AdbStartWorker.KEY_FORCE_NORMAL, forceNormal)
         val attemptNowPendingIntent = PendingIntent.getBroadcast(
             context, 0, attemptNowIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
         val restoreIntent = Intent(context, NotifRestoreReceiver::class.java)
+            .putExtra(AppConstants.EXTRA_START_METHOD, startMethod)
+            .putExtra(AdbStartWorker.KEY_FORCE_NORMAL, forceNormal)
         val restorePendingIntent = PendingIntent.getBroadcast(
             context, 0, restoreIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -447,9 +653,10 @@ object ShizukuReceiverStarter {
     fun updateNotification(
         context: Context,
         state: WorkerState,
-        @ShizukuSettings.StartMethod startMethod: Int = ShizukuSettings.getStartMethod()
+        @ShizukuSettings.StartMethod startMethod: Int,
+        forceNormal: Boolean = false
     ) {
-        if (state == WorkerState.STOPPED) return
+        if (state == WorkerState.STOPPED || ShizukuSettings.getManuallyStopped()) return
         val msgId = when (state) {
             WorkerState.AWAITING_WIFI -> R.string.wadb_notification_wifi_required
             WorkerState.AWAITING_RETRY -> R.string.wadb_notification_retry
@@ -460,7 +667,7 @@ object ShizukuReceiverStarter {
         }
         val msg = if (msgId != null) context.getString(msgId) else null
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(NOTIFICATION_ID, buildNotification(context, msg, startMethod))
+        nm.notify(NOTIFICATION_ID, buildNotification(context, msg, startMethod, forceNormal))
     }
 
     /**
@@ -474,27 +681,97 @@ object ShizukuReceiverStarter {
     private fun rootStart(
         context: Context,
         userInitiated: Boolean,
-        lockedStart: Boolean
+        lockedStart: Boolean,
+        generation: Long,
+        forceStart: Boolean
     ) {
+        var lockedFailure = false
         rootScope.launch {
+            if (!isCurrentStart(generation)) return@launch
+            val root = ShizukuSettings.StartMethod.ROOT
+            val resolved = if (lockedStart) root else StartMethodGuard.resolve(root)
+            if (!isCurrentStart(generation)) return@launch
             // Reached before the unlock too, where a shell may not be ready at all: libsu is given
             // one by the root manager, and a refusal there is a start that cannot be made rather
             // than an exception out of a request nobody asked a question of.
-            val shell = runCatching { Shell.getShell() }.getOrNull()
+            val shell = if (resolved == root) runCatching { Shell.getShell() }.getOrNull() else null
+            // The shell prompt may outlive a stop or a replacement. Return to the UI
+            // thread before checking ownership and handing the result to the starter.
+            val dispatch = withContext(Dispatchers.Main) {
+                if (!isCurrentStart(generation)) return@withContext false
+                if (!forceStart && ShizukuStateMachine.update() == ShizukuStateMachine.State.RUNNING) {
+                    StartStatusReporter.succeeded()
+                    return@withContext false
+                }
+                if (forceStart && (resolved != root || shell?.isRoot == true)) WatchdogGuard.expectDeath()
+                if (resolved != root) {
+                    startResolved(context, resolved, userInitiated, lockedStart, generation)
+                    return@withContext false
+                }
+                ShizukuSettings.setRunningStartMethod(root)
+                true
+            }
+            // The user can stop or replace the request while the shell is being acquired.
+            if (!dispatch || !isCurrentStart(generation)) return@launch
             if (shell?.isRoot == true) {
+                var pid: Int? = null
                 try {
                     ShizukuStateMachine.set(ShizukuStateMachine.State.STARTING)
-                    Shell.cmd(Starter.internalCommand).exec()
+                    endRootProbe(generation)
+                    val deadline = SystemClock.elapsedRealtime() + ShizukuStateMachine.STARTING_GRACE_MS
+                    val result = Shell.cmd(Starter.internalCommand).exec()
+                    check(result.isSuccess) { "Root starter failed" }
+                    pid = result.out.firstNotNullOfOrNull {
+                        it.substringAfter("shizuku_server pid is ", "").trim().toIntOrNull()
+                    }
+                    if (pid != null && probeGeneration.get() == generation) {
+                        activeRootPid = generation to pid
+                    }
+                    val state = withTimeoutOrNull(deadline - SystemClock.elapsedRealtime()) {
+                        ShizukuStateMachine.asFlow().first { it != ShizukuStateMachine.State.STARTING }
+                    }
+                    // STOPPING falls through to the pending stop below when this request was
+                    // cancelled; a binder that still arrives is stopped on the RUNNING change.
+                    if (state != ShizukuStateMachine.State.RUNNING &&
+                        state != ShizukuStateMachine.State.STOPPING
+                    ) {
+                        error("Root service ended in $state")
+                    }
                 } catch (e: Exception) {
-                    Diag.error(AppConstants.TAG, "Failed to start Shizuku with root", e)
-                    ShizukuStateMachine.markStartFailed()
+                    if (probeGeneration.get() != generation) return@launch
+                    if (ShizukuStateMachine.get() == ShizukuStateMachine.State.STARTING) ShizukuStateMachine.markStartFailed()
+                    if (isCurrentRequest(generation) && ShizukuStateMachine.isDead()) {
+                        Diag.error(AppConstants.TAG, "Failed to start Shizuku with root", e)
+                        StartStatusReporter.failed(context.getString(R.string.start_failed))
+                    }
+                }
+                // The final ping in markStartFailed can itself discover the cancelled server.
+                if (pid != null && cancelledGeneration == generation) withContext(Dispatchers.Main) {
+                    if (probeGeneration.get() != generation) return@withContext
+                    pendingRootStop = generation to pid
+                    stopCancelledRoot(context.applicationContext)
                 }
                 return@launch
             }
 
             // A shell built while root was away is plain and is reused by libsu. Drop it before
             // asking adbd, for the same reason [EnvironmentUtils.isRooted] does.
-            Shell.getCachedShell()?.let { runCatching { it.close() } }
+            shell?.let { runCatching { it.close() } }
+            if (!isCurrentStart(generation)) return@launch
+            lockedFailure = lockedStart
+            if (lockedFailure && joinedAfterUnlock) return@launch
+
+            // The adbd route below is an ADB start, and it writes the debugging settings on the
+            // way. Off means this start stops here, with the reason, rather than turning any of
+            // them on.
+            if (!ShizukuSettings.getAdbFallback()) {
+                Diag.warn(AppConstants.TAG, "No root shell and the ADB fallback is off")
+                StartStatusReporter.failed(
+                    context.getString(R.string.start_failed_root_no_fallback)
+                )
+                ShizukuStateMachine.markStartFailed()
+                return@launch
+            }
 
             if (lockedStart) {
                 Diag.warn(
@@ -507,13 +784,15 @@ object ShizukuReceiverStarter {
             }
 
             if (AdbRoot.isSupported()) {
+                if (!isCurrentStart(generation)) return@launch
                 Diag.info(AppConstants.TAG, "No root shell; starting adbd as root over USB")
                 adbStart(
                     context,
                     userInitiated,
                     ShizukuSettings.StartMethod.USB,
                     lockedStart = false,
-                    adbRoot = true
+                    adbRoot = true,
+                    generation = generation
                 )
                 return@launch
             }
@@ -521,6 +800,10 @@ object ShizukuReceiverStarter {
             Diag.warn(AppConstants.TAG, "No root shell and adb root is not available")
             StartStatusReporter.failed(context.getString(R.string.start_failed_root_unavailable))
             ShizukuStateMachine.markStartFailed()
+        }.invokeOnCompletion {
+            if (endRootProbe(generation, lockedFailure)) {
+                rootStart(context, userInitiated, false, generation, forceStart)
+            }
         }
     }
 

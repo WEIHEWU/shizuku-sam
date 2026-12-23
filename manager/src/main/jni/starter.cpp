@@ -85,6 +85,26 @@ static void log_to_manager(const char *fmt, ...) {
 #define ABI "arm64"
 #endif
 
+#if defined(__LP64__)
+#define SHIZUKU_LIB_DIR "lib64"
+#else
+#define SHIZUKU_LIB_DIR "lib"
+#endif
+
+/*
+ * app_process is exec'd from a shell this binary did not create. A root manager, a terminal
+ * app, or the exploit that started this process can leave LD_PRELOAD pointing at its own
+ * libraries, which breaks the linker before the runtime starts.
+ *
+ * LD_LIBRARY_PATH is left as it is. The process that starts this binary already has the
+ * platform and APK directories the runtime and the framework expect; replacing them made
+ * Android 17 abort later, in JVM_NativeLoad while RuntimeInit loaded a framework library.
+ * Clearing LD_PRELOAD is the part that stops a caller's library from taking over the start.
+ */
+static void clear_preload() {
+    unsetenv("LD_PRELOAD");
+}
+
 static void run_server(const char *dex_path, const char *main_class, const char *process_name) {
     if (setenv("CLASSPATH", dex_path, true)) {
         LOGE("can't set CLASSPATH\n");
@@ -129,35 +149,33 @@ v_current = (uintptr_t) v + v_size - sizeof(char *); \
     ARG_PUSH(v, "--compiler-filter=speed")
 
 /*
- * A debugger port is another matter, and stays in debug builds: it is a listening socket and
- * a JDWP client on the other end of it, which a release has no business offering.
+ * No JDWP provider. A debugger port was a debug-build nicety, but on Android 17 the art
+ * APEX's libadbconnection.so cannot find libadbconnection_client.so for this process, and
+ * the runtime aborts before the server class loads. The process has to stay debuggable for
+ * the hidden APIs, which makes ART pick the default provider, so the provider is turned off
+ * by name: "none" loads no plugin and opens no socket.
+ *
+ * The option arrived with Android 9. An older runtime may not know it, so those devices get
+ * the debuggable marking without it.
  */
 #ifdef JAVA_DEBUGGABLE
 #define ARG_PUSH_DEBUG_ONLY(v, arg) ARG_PUSH(v, arg)
-#define ARG_PUSH_JDWP_PARAMS(v) \
-    if (android_get_device_api_level() >= 30) { \
-        ARG_PUSH(v, "-XjdwpProvider:adbconnection"); \
-        ARG_PUSH(v, "-XjdwpOptions:suspend=n,server=y"); \
-    } else if (android_get_device_api_level() >= 28) { \
-        ARG_PUSH(v, "-XjdwpProvider:internal"); \
-        ARG_PUSH(v, "-XjdwpOptions:transport=dt_android_adb,suspend=n,server=y"); \
-    } else { \
-        ARG_PUSH(v, "-agentlib:jdwp=transport=dt_android_adb,suspend=n,server=y"); \
-    }
 #else
-#define ARG_PUSH_JDWP_PARAMS(v)
 #define ARG_PUSH_DEBUG_ONLY(v, arg)
 #endif
 
     char lib_path[PATH_MAX]{0};
     snprintf(lib_path, PATH_MAX, "%s/lib/%s", dirname(dex_path), ABI);
+    clear_preload();
 
     ARG(argv)
     ARG_PUSH(argv, "/system/bin/app_process")
     ARG_PUSH_FMT(argv, "-Djava.class.path=%s", dex_path)
     ARG_PUSH_FMT(argv, "-Dshizuku.library.path=%s", lib_path)
     ARG_PUSH_DEBUGGABLE_PARAMS(argv)
-    ARG_PUSH_JDWP_PARAMS(argv)
+    if (android_get_device_api_level() >= 28) {
+        ARG_PUSH(argv, "-XjdwpProvider:none")
+    }
     ARG_PUSH(argv, "/system/bin")
     ARG_PUSH_FMT(argv, "--nice-name=%s", process_name)
     ARG_PUSH(argv, main_class)

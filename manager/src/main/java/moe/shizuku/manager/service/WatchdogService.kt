@@ -432,6 +432,7 @@ class WatchdogService : Service() {
         serviceScope.launch {
             var deferredWhileLocked = false
             try {
+                if (ShizukuSettings.getManuallyStopped()) return@launch
                 val startMethod = ShizukuSettings.getStartMethod()
                 val tcpPort = resolveCandidateTcpPort()
                 val directTcpEligible = shouldAttemptDirectTcp(
@@ -482,9 +483,10 @@ class WatchdogService : Service() {
                             // Direct loopback TCP fast-revival on 127.0.0.1:<tcpPort>:
                             // works for both USB and WIRELESS+tcpMode without Wi-Fi, mDNS,
                             // WorkManager, or background FGS promotion.
+                            val generation = ShizukuReceiverStarter.beginWatchdogStart() ?: return@launch
                             pendingRestart = false
                             Diag.info(TAG, "Direct loopback TCP restart on 127.0.0.1:$tcpPort")
-                            AdbStarter.startAdb(applicationContext, tcpPort)
+                            AdbStarter.startAdb(applicationContext, tcpPort, generation = generation)
                             Starter.waitForBinder()
                             withContext(Dispatchers.IO) { AdbStarter.logStartedPids(tcpPort) }
                         } finally {
@@ -627,6 +629,22 @@ class WatchdogService : Service() {
                 userInitiated = true,
                 reason = "watchdog-notification"
             )
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    startForeground(
+                        NOTIFICATION_ID_WATCHDOG,
+                        buildNotification(),
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                    )
+                } else {
+                    startForeground(
+                        NOTIFICATION_ID_WATCHDOG,
+                        buildNotification()
+                    )
+                }
+            } catch (e: Exception) {
+                Diag.error(TAG, "Failed to enter foreground on ACTION_START_NOW: ${e.message}")
+            }
             return START_STICKY
         }
         if (intent?.action == "ACTION_STOP_SERVICE") {
@@ -907,7 +925,7 @@ class WatchdogService : Service() {
          * which is about a minute and a half to open the breaker. Narrower than this and the
          * poll's own spacing would never fill it.
          */
-        private const val BREAKER_WINDOW_MS = 120_000L
+        private const val BREAKER_WINDOW_MS = 20 * 60_000L
 
         private const val NOTIFICATION_ID_WATCHDOG = 1001
         private const val NOTIFICATION_ID_CRASH = 1002
@@ -981,8 +999,9 @@ class WatchdogService : Service() {
                 if (!directTcpInFlight.compareAndSet(false, true)) return@withContext false
                 try {
                     if (runCatching { Shizuku.pingBinder() }.getOrDefault(false)) return@withContext true
+                    val generation = ShizukuReceiverStarter.beginWatchdogStart() ?: return@withContext false
                     Diag.info(TAG, "Direct loopback TCP revival ($reason) on 127.0.0.1:$tcpPort")
-                    AdbStarter.startAdb(app, tcpPort)
+                    AdbStarter.startAdb(app, tcpPort, generation = generation)
                     Starter.waitForBinder()
                     AdbStarter.logStartedPids(tcpPort)
                     ShizukuStateMachine.update() == ShizukuStateMachine.State.RUNNING

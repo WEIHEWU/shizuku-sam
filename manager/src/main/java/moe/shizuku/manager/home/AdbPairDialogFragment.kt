@@ -41,8 +41,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.Observer
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.launch
 import moe.shizuku.manager.R
 import moe.shizuku.manager.ShizukuSettings
@@ -52,6 +52,7 @@ import moe.shizuku.manager.adb.AdbKeyException
 import moe.shizuku.manager.adb.AdbMdns
 import moe.shizuku.manager.adb.AdbPairingClient
 import moe.shizuku.manager.adb.PreferenceAdbKeyStore
+import moe.shizuku.manager.receiver.ShizukuReceiverStarter
 import moe.shizuku.manager.maxhz.GlassButtonStyle
 import moe.shizuku.manager.maxhz.GlassDialogSurface
 import moe.shizuku.manager.maxhz.GlassOutlinedTextField
@@ -279,7 +280,7 @@ class ViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun run(port: Int, password: String) {
-        GlobalScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO) {
             val host = resolvedHost
 
             val key = try {
@@ -290,15 +291,21 @@ class ViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
 
-            AdbPairingClient(host, port, password, key).runCatching {
-                start()
+            runCatching {
+                AdbPairingClient(host, port, password, key).use { it.start() }
             }.onFailure {
                 _result.postValue(it)
                 it.printStackTrace()
             }.onSuccess {
-                if (it) {
-                    _result.postValue(null)
-                }
+                if (!it) return@onSuccess
+                ShizukuSettings.setAdbPaired(true)
+                ShizukuReceiverStarter.start(
+                    appContext,
+                    reason = "pairing-dialog",
+                    startMethod = ShizukuSettings.StartMethod.WIRELESS,
+                    replaceInFlight = true
+                )
+                _result.postValue(null)
             }
         }
     }

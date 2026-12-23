@@ -778,6 +778,9 @@
     <string name="settings_require_grant_authentication_summary">Ask for biometrics or screen lock before giving an app access to Shizuku.</string>
     <string name="settings_watchdog">Watchdog</string>
     <string name="settings_watchdog_summary">Restart Shizuku automatically if it crashes</string>
+    <string name="start_failed_root_no_fallback">Root is not available, and Allow ADB fallback is off. Turn it on in Settings &gt; Startup, or pick another start method.</string>
+    <string name="settings_adb_fallback">Allow ADB fallback</string>
+    <string name="settings_adb_fallback_summary">When Root is unavailable, start over wireless or USB debugging instead. Off fails the start and leaves the ADB settings alone.</string>
     <string name="settings_watchdog_a11y_boost_title">Accessibility keep-alive boost</string>
     <string name="settings_watchdog_a11y_boost_summary_off">Enable Shizuku Accessibility Service to prevent One UI / Android from demoting or freezing Watchdog in the background so Shizuku auto-recovers after lock-screen kills (does not change screen refresh rate).</string>
     <string name="settings_watchdog_a11y_boost_summary_on">Locked at foreground priority via Accessibility Service to prevent background freezing after lock-screen kills.</string>

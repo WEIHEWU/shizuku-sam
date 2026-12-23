@@ -1,6 +1,8 @@
 package moe.shizuku.manager
 
+import android.os.Binder
 import android.os.Bundle
+import android.os.IBinder
 import androidx.core.os.bundleOf
 import kotlinx.coroutines.android.asCoroutineDispatcher
 import kotlinx.coroutines.flow.first
@@ -19,9 +21,15 @@ import rikka.shizuku.server.ktx.workerHandler
 
 class ShizukuManagerProvider : ShizukuProvider() {
 
+    internal data class Sender(val uid: Int, val pid: Int, val binder: IBinder)
+
     companion object {
         private const val EXTRA_BINDER = "moe.shizuku.privileged.api.intent.extra.BINDER"
         private const val METHOD_SEND_USER_SERVICE = "sendUserService"
+
+        // Only the provider call still has the sender's PID. A later Root start can share its UID.
+        @Volatile internal var lastSender: Sender? = null
+            private set
     }
 
     override fun onCreate(): Boolean {
@@ -31,6 +39,15 @@ class ShizukuManagerProvider : ShizukuProvider() {
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
         if (extras == null) return null
+
+        // ShizukuProvider ignores a second handoff while the current binder is alive.
+        if (method == METHOD_SEND_BINDER && !Shizuku.pingBinder()) {
+            extras.classLoader = BinderContainer::class.java.classLoader
+            val binder = extras.getParcelable<BinderContainer>(EXTRA_BINDER)?.binder
+            if (binder != null) {
+                lastSender = Sender(Binder.getCallingUid(), Binder.getCallingPid(), binder)
+            }
+        }
 
         return if (method == METHOD_SEND_USER_SERVICE) {
             try {

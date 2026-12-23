@@ -12,7 +12,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.FragmentActivity
 import moe.shizuku.manager.adb.AdbPairingService
+import moe.shizuku.manager.home.showAccessibilityDialog
+import moe.shizuku.manager.receiver.ManualStartReceiver
+import moe.shizuku.manager.receiver.ManualStopReceiver
 import moe.shizuku.manager.receiver.ShizukuReceiverStarter
+import moe.shizuku.manager.receiver.authenticateIntent
 import moe.shizuku.manager.service.WatchdogService
 import moe.shizuku.manager.ui.ShizukuApp
 import moe.shizuku.manager.utils.AppIconCache
@@ -61,6 +65,10 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null && handleAutomationIntent(intent)) {
+            finish()
+            return
+        }
         enableEdgeToEdge()
         handleIntent(intent)
         requestNotificationPermission()
@@ -72,8 +80,21 @@ class MainActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (handleAutomationIntent(intent)) return
         setIntent(intent)
         handleIntent(intent)
+    }
+
+    private fun handleAutomationIntent(intent: Intent?): Boolean {
+        if (intent == null) return false
+        val isStart = ManualStartReceiver.isStartAction(this, intent.action)
+        val isStop = ManualStopReceiver.isStopAction(this, intent.action)
+        if (!isStart && !isStop) return false
+
+        if (authenticateIntent(this, intent)) {
+            if (isStart) ManualStartReceiver.start(this) else ManualStopReceiver.stop(this)
+        }
+        return true
     }
 
     private fun handleIntent(intent: Intent?) {
@@ -83,6 +104,10 @@ class MainActivity : FragmentActivity() {
             (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
                 .cancel(AdbPairingService.NOTIFICATION_ID)
             ShizukuReceiverStarter.start(this, forceStart = true, userInitiated = true, reason = "wadb-intent")
+        }
+
+        if (intent.getBooleanExtra(AppConstants.EXTRA_SHOW_PAIRING_DIALOG, false)) {
+            showAccessibilityDialog()
         }
     }
 }

@@ -74,6 +74,7 @@ import moe.shizuku.manager.maxhz.GlassButtonStyle
 import moe.shizuku.manager.maxhz.GlassCard
 import moe.shizuku.manager.maxhz.GlassPillButton
 import moe.shizuku.manager.maxhz.GroupHeaderWithToggle
+import moe.shizuku.manager.maxhz.RefractiveGlassCard
 import moe.shizuku.manager.maxhz.SectionHeader
 import moe.shizuku.manager.maxhz.StatusTile
 import moe.shizuku.manager.receiver.ShizukuReceiverStarter
@@ -260,7 +261,7 @@ fun HomeScreen(bottomPadding: Dp) {
                     if (needStopFirst) {
                         isRestartStopping = true
                         WatchdogGuard.expectDeath()
-                        StartStatusReporter.starting()
+                        StartStatusReporter.starting(effectiveMethod)
                         ShizukuStateMachine.set(ShizukuStateMachine.State.STARTING)
                         running = false
                         withContext(Dispatchers.IO) {
@@ -558,7 +559,7 @@ fun HomeScreen(bottomPadding: Dp) {
                 else -> if (running) "UID $uid" else pendingLabel
             }
 
-            GlassCard(
+            RefractiveGlassCard(
                 isDark = effectiveDark,
                 isBlackNightTheme = isAmoled,
                 cornerRadius = 20.dp

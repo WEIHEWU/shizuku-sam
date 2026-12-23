@@ -14,22 +14,39 @@ private const val DEVELOPMENT_SETTINGS_ENABLED = "development_settings_enabled"
 private const val ADB_WIFI_ENABLED = "adb_wifi_enabled"
 
 /**
- * Turns Developer options off and puts back the two ADB settings it takes with it.
+ * Turns Developer options off and keeps the ADB toggle(s) needed by the configured start method.
  *
- * Apps that refuse to run on a device with Developer options on check that one flag, but
- * the ADB settings are not part of the flag: adbd keeps running if [Settings.Global.ADB_ENABLED]
- * and wireless debugging are still on, so Shizuku can start and restart itself on a device
- * that looks clean to them. It is the same thing System UI Tuner's "Enable ADB" does.
+ * Apps that refuse to run on a device with Developer options on check that one flag (and often
+ * [Settings.Global.ADB_ENABLED] too), so a Wireless start leaves USB debugging untouched rather
+ * than forcing it on, and a USB start leaves wireless debugging untouched.
+ *
+ * A Root start needs neither toggle. Writing either one turns on debugging the user did not ask
+ * for, and wireless debugging left on by that write is what makes Android ask to trust the
+ * network again after every boot. Root therefore only turns off the Developer options flag and
+ * leaves both ADB settings exactly as they were.
  *
  * Returns false when the writes were refused, which in practice means this app has no
  * WRITE_SECURE_SETTINGS yet (the permissions page says how to give it one).
  */
-fun applyAdbWithoutDeveloperOptions(context: Context): Boolean {
+fun applyAdbWithoutDeveloperOptions(context: Context): Boolean =
+    applyAdbWithoutDeveloperOptions(ShizukuSettings.getStartMethod()) { key, value ->
+        context.writeGlobalSetting(key, value)
+    }
+
+/** The writes above, with the trigger pulled out so a unit test can see exactly what is written. */
+internal fun applyAdbWithoutDeveloperOptions(
+    @ShizukuSettings.StartMethod method: Int,
+    write: (key: String, value: Int) -> Boolean
+): Boolean {
+    val root = method == ShizukuSettings.StartMethod.ROOT
+    val keepUsb = !root && method != ShizukuSettings.StartMethod.WIRELESS
+    val keepWireless = !root && method != ShizukuSettings.StartMethod.USB
+
     // The flag first: turning it off from here does not clear the ADB settings, but if some
     // system build does clear them, the writes below still land after it.
-    val developerOptionsOff = context.writeGlobalSetting(DEVELOPMENT_SETTINGS_ENABLED, 0)
-    val adb = context.writeGlobalSetting(Settings.Global.ADB_ENABLED, 1)
-    val wireless = context.writeGlobalSetting(ADB_WIFI_ENABLED, 1)
+    val developerOptionsOff = write(DEVELOPMENT_SETTINGS_ENABLED, 0)
+    val adb = !keepUsb || write(Settings.Global.ADB_ENABLED, 1)
+    val wireless = !keepWireless || write(ADB_WIFI_ENABLED, 1)
 
     if (!developerOptionsOff || !adb || !wireless) {
         Log.w(
@@ -74,8 +91,8 @@ fun Context.isDeveloperOptionsEnabled(): Boolean =
             Build.VERSION.SDK_INT >= 37)
 
 /**
- * Re-applies the setting after a reboot, when the system has cleared the ADB toggles but
- * left Developer options off. Called from the boot receiver.
+ * Re-applies the setting after a reboot, for the starts that need an ADB toggle kept on.
+ * Called from the boot receiver.
  */
 fun reapplyAdbWithoutDeveloperOptionsIfEnabled(context: Context) {
     if (!ShizukuSettings.getAdbWithoutDeveloperOptions()) return

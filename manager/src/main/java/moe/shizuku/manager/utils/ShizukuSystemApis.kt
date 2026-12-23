@@ -19,37 +19,95 @@ object ShizukuSystemApis {
     }
 
     private val users = arrayListOf<UserInfoCompat>()
+    private var usersAt = 0L
 
-    private fun getUsers(): List<UserInfoCompat> {
-        return if (!ShizukuStateMachine.isRunning()) {
-            arrayListOf(UserInfoCompat(UserHandleCompat.myUserId(), "Owner"))
-        } else try {
-            val list = UserManagerApis.getUsers(true, true, true)
-            val users: MutableList<UserInfoCompat> = ArrayList<UserInfoCompat>()
-            for (ui in list) {
-                users.add(UserInfoCompat(ui.id, ui.name))
-            }
-            return users
-        } catch (tr: Throwable) {
-            arrayListOf(UserInfoCompat(UserHandleCompat.myUserId(), "Owner"))
+    /** How long the user list is trusted before the platform is asked again. */
+    private const val USERS_TTL_MS = 30_000L
+
+    /** The platform's user list, or null when the shell could not answer. */
+    private fun readUsers(): List<UserInfoCompat>? {
+        if (!ShizukuStateMachine.isRunning()) {
+            return arrayListOf(UserInfoCompat(UserHandleCompat.myUserId(), "Owner"))
         }
+        return readUsersFromShell()
+    }
+
+    /**
+     * Every Android user, read as the shell.
+     *
+     * The hidden-compat helper calls `IUserManager.getUsers(boolean, boolean, boolean)` on
+     * Android 11 and later, but Android 17 has the one-boolean spelling again, so that call throws
+     * and the list falls back to the primary user. The method is looked up on the platform
+     * interface by its parameters, so whichever shape the device declares is used.
+     */
+    private fun readUsersFromShell(): List<UserInfoCompat>? {
+        if (!ShizukuStateMachine.isRunning()) return null
+        return runCatching {
+            val services = Class.forName("rikka.hidden.compat.Services")
+            val binder = services.getDeclaredField("userManager").apply { isAccessible = true }
+                .get(null) ?: return null
+            val manager = binder.javaClass.getMethod("get").invoke(binder) ?: return null
+            val iface = Class.forName("android.os.IUserManager")
+            val oneBoolean = arrayOf(Boolean::class.java)
+            val threeBooleans = Array(3) { Boolean::class.java }
+            val method = runCatching { iface.getMethod("getUsers", *oneBoolean) }.getOrNull()
+                ?: runCatching { iface.getMethod("getUsers", *threeBooleans) }.getOrNull()
+                ?: return null
+            val args: Array<Any> = if (method.parameterCount == 1) arrayOf<Any>(true)
+                else arrayOf<Any>(true, true, true)
+            val list = method.invoke(manager, *args) as? List<*> ?: return null
+            list.filterNotNull().map { user ->
+                UserInfoCompat(
+                    user.javaClass.getField("id").getInt(user),
+                    user.javaClass.getField("name").get(user) as? String ?: ""
+                )
+            }
+        }.getOrNull()
     }
 
     fun getUsers(useCache: Boolean = true): List<UserInfoCompat> {
         synchronized(users) {
-            if (!useCache || users.isEmpty()) {
-                users.clear()
-                users.addAll(getUsers())
+            val stale = System.currentTimeMillis() - usersAt > USERS_TTL_MS
+            if (!useCache || users.isEmpty() || stale) {
+                val fresh = readUsers()
+                if (fresh != null) {
+                    users.clear()
+                    users.addAll(fresh)
+                    usersAt = System.currentTimeMillis()
+                } else if (users.isEmpty()) {
+                    // Nothing cached and no shell: the current user is the only safe answer.
+                    // A failed refresh with a cache is not allowed to replace it, or a work
+                    // profile that was just created would vanish from every list.
+                    users.add(UserInfoCompat(UserHandleCompat.myUserId(), "Owner"))
+                    usersAt = System.currentTimeMillis()
+                }
             }
             return users
         }
     }
+
+    fun getUsersOrNull(): List<UserInfoCompat>? = readUsersFromShell()
 
     fun getUserInfo(userId: Int): UserInfoCompat {
         return getUsers(useCache = true).firstOrNull { it.id == userId } ?: UserInfoCompat(
             UserHandleCompat.myUserId(),
             "Unknown"
         )
+    }
+
+    /**
+     * One user's record, read as the shell.
+     *
+     * Success with a null record means the user does not exist, which is the only confirmation a
+     * firewall entry for that user can be pruned on. A failed lookup keeps it.
+     */
+    fun queryUserInfoAsShell(userId: Int): Result<UserInfoCompat?> {
+        if (!ShizukuStateMachine.isRunning()) {
+            return Result.failure(IllegalStateException("Shizuku is not running"))
+        }
+        return runCatching {
+            UserManagerApis.getUserInfo(userId)?.let { UserInfoCompat(it.id, it.name) }
+        }
     }
 
     fun getInstalledPackages(flags: Long, userId: Int): List<PackageInfo> {
@@ -73,14 +131,20 @@ object ShizukuSystemApis {
      * this app it is the app's own, and filtered - which is how a list of what is installed came
      * back missing 39 user apps while being able to explain none of them.
      *
-     * `PackageManagerApis` always goes through the service this object wrapped in `init`, so the
-     * answer is the shell's whichever process is asking.
+     * The service this object wrapped in `init` answers here instead. It is asked through
+     * `InstalledPackagesCompat.getInstalledPackagesFromService`, which resolves the method by its
+     * parameters: Android 17 changed the return type of `getInstalledPackages`, so the compiled
+     * call in hidden-compat throws NoSuchMethodError and its NoThrow wrapper returns an empty
+     * list.
      */
     fun getInstalledPackagesAsShell(flags: Long, userId: Int): List<PackageInfo> {
         if (!ShizukuStateMachine.isRunning()) return emptyList()
-        return runCatching {
-            PackageManagerApis.getInstalledPackagesNoThrow(flags, userId)
-        }.getOrElse { emptyList() }
+        return InstalledPackagesCompat.getInstalledPackagesFromService(flags, userId) ?: emptyList()
+    }
+
+    fun getInstalledPackagesAsShellOrNull(flags: Long, userId: Int): List<PackageInfo>? {
+        if (!ShizukuStateMachine.isRunning()) return null
+        return InstalledPackagesCompat.getInstalledPackagesFromService(flags, userId)
     }
 
     /**
@@ -97,6 +161,19 @@ object ShizukuSystemApis {
         }.getOrNull()
     }
 
+    fun queryPackageInfoAsShell(
+        packageName: String,
+        flags: Long,
+        userId: Int
+    ): Result<PackageInfo?> {
+        if (!ShizukuStateMachine.isRunning()) {
+            return Result.failure(IllegalStateException("Shizuku is not running"))
+        }
+        return runCatching {
+            PackageManagerApis.getPackageInfo(packageName, flags, userId)
+        }
+    }
+
     fun checkPermission(permName: String, pkgName: String, userId: Int): Int {
         return if (!ShizukuStateMachine.isRunning()) {
             PackageManager.PERMISSION_DENIED
@@ -107,25 +184,29 @@ object ShizukuSystemApis {
         }
     }
 
-    fun grantRuntimePermission(packageName: String, permissionName: String, userId: Int) {
+    /** True when the grant was sent to the system, false when Shizuku is not running and nothing was. */
+    fun grantRuntimePermission(packageName: String, permissionName: String, userId: Int): Boolean {
         if (!ShizukuStateMachine.isRunning()) {
-            return
+            return false
         }
         try {
             PermissionManagerApis.grantRuntimePermission(packageName, permissionName, userId)
         } catch (tr: RemoteException) {
             throw RuntimeException(tr.message, tr)
         }
+        return true
     }
 
-    fun revokeRuntimePermission(packageName: String, permissionName: String, userId: Int) {
+    /** True when the revoke was sent to the system, false when Shizuku is not running and nothing was. */
+    fun revokeRuntimePermission(packageName: String, permissionName: String, userId: Int): Boolean {
         if (!ShizukuStateMachine.isRunning()) {
-            return
+            return false
         }
         try {
             PermissionManagerApis.revokeRuntimePermission(packageName, permissionName, userId)
         } catch (tr: RemoteException) {
             throw RuntimeException(tr.message, tr)
         }
+        return true
     }
 }

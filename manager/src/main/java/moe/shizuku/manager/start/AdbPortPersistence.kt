@@ -1,8 +1,8 @@
 package moe.shizuku.manager.start
 
 import android.content.Context
-import android.os.Build
 import android.util.Log
+import com.topjohnwu.superuser.Shell
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -12,7 +12,6 @@ import moe.shizuku.manager.AppConstants
 import moe.shizuku.manager.ShizukuSettings
 import moe.shizuku.manager.shell.ShellBackend
 import moe.shizuku.manager.shell.ShellSession
-import moe.shizuku.manager.utils.Diag
 import moe.shizuku.manager.utils.EnvironmentUtils
 import moe.shizuku.manager.utils.ShizukuStateMachine
 import java.io.File
@@ -80,7 +79,10 @@ object AdbPortPersistence {
 
     private suspend fun applyLocked(enable: Boolean): Outcome = withContext(Dispatchers.IO) {
         val port = wantedPort(enable)
-        val rooted = runCatching { EnvironmentUtils.isRooted() }.getOrDefault(false)
+        val cachedRoot = Shell.getCachedShell()?.takeIf { it.isRoot && it.isAlive } != null
+        val rooted = cachedRoot ||
+            (ShizukuSettings.getStartMethod() == ShizukuSettings.StartMethod.ROOT &&
+                runCatching { EnvironmentUtils.isRooted() }.getOrDefault(false))
         if (!rooted && !ShizukuStateMachine.isRunning()) return@withContext Outcome.UNAVAILABLE
 
         val backend = if (rooted) ShellBackend.ROOT else ShellBackend.SHIZUKU
@@ -137,7 +139,7 @@ object AdbPortPersistence {
 
     /** What the property currently says, or null when nothing can read it. */
     suspend fun read(): Int? = withContext(Dispatchers.IO) {
-        val rooted = runCatching { EnvironmentUtils.isRooted() }.getOrDefault(false)
+        val rooted = Shell.getCachedShell()?.takeIf { it.isRoot && it.isAlive } != null
         if (!rooted && !ShizukuStateMachine.isRunning()) return@withContext null
 
         val backend = if (rooted) ShellBackend.ROOT else ShellBackend.SHIZUKU
@@ -183,98 +185,6 @@ object AdbPortPersistence {
      */
     fun needsClassicPortFallback(context: Context): Boolean =
         classicPortFallback(ClientWifi.hotspotDisplacesClient(context), selinuxNotEnforced())
-
-    /**
-     * After a start that got through: brings the persistent port in line with what the no-network
-     * fallback needs (see the class comment), and takes it back once the start no longer needs it.
-     * Only ever touches a port the fallback wrote itself; one the user switched on or off stays as
-     * they left it. Runs through the server, so it is for after a start, never on the main thread.
-     */
-    suspend fun reconcile(context: Context, @ShizukuSettings.StartMethod method: Int) {
-        // As with the user's toggle: the wait is cancellable, the transaction is not. A write
-        // that took and a preference update that did not would be the state this exists to avoid.
-        operations.withLock {
-            withContext(NonCancellable) { reconcileLocked(context, method) }
-        }
-    }
-
-    private suspend fun reconcileLocked(context: Context, method: Int) {
-        val withoutNetwork = method == ShizukuSettings.StartMethod.WIRELESS_NO_NETWORK
-        val tcpMode = ShizukuSettings.getTcpMode()
-
-        if (shouldClearAutoPort(ShizukuSettings.getPersistAdbPortAuto(), withoutNetwork, tcpMode)) {
-            when (applyLocked(false)) {
-                Outcome.APPLIED -> {
-                    ShizukuSettings.setPersistAdbPort(false)
-                    ShizukuSettings.setPersistAdbPortAuto(false)
-                    Diag.info(
-                        AppConstants.TAG,
-                        "The start no longer needs the ADB port after a reboot; $KEY is cleared"
-                    )
-                }
-
-                else -> Diag.warn(AppConstants.TAG, "Could not clear $KEY the fallback wrote")
-            }
-            return
-        }
-
-        val wanted = ShizukuSettings.getTcpPort()
-        val fallbackDevice = needsClassicPortFallback(context)
-        // A port the user switched on is theirs even when this write brings it to a new port:
-        // only the fallback's own port may be taken back when the start no longer needs it.
-        val userOwned =
-            ShizukuSettings.getPersistAdbPort() && !ShizukuSettings.getPersistAdbPortAuto()
-        val declined = ShizukuSettings.getPersistAdbPortDeclined()
-        val refusedHere = ShizukuSettings.getPersistAdbPortRefusedBuild() == Build.FINGERPRINT
-        // Everything that needs no shell first: on a device the fallback is not for, this is
-        // where it ends, without a single command sent.
-        if (!shouldAutoPersistPort(withoutNetwork, tcpMode, fallbackDevice, declined, refusedHere, null, wanted)) {
-            return
-        }
-
-        val current = read()
-        if (current == wanted) {
-            // Already there - written by an earlier start, or by the user. Make the switch say so.
-            if (!ShizukuSettings.getPersistAdbPort()) {
-                ShizukuSettings.setPersistAdbPort(true)
-                ShizukuSettings.setPersistAdbPortAuto(true)
-            }
-            return
-        }
-        if (!shouldAutoPersistPort(withoutNetwork, tcpMode, fallbackDevice, declined, refusedHere, current, wanted)) {
-            return
-        }
-
-        when (applyLocked(true)) {
-            Outcome.APPLIED -> {
-                ShizukuSettings.setPersistAdbPort(true)
-                if (!userOwned) ShizukuSettings.setPersistAdbPortAuto(true)
-                Diag.info(
-                    AppConstants.TAG,
-                    "Start without Wi-Fi: the classic ADB port $wanted stays open after a reboot, " +
-                        "so this device starts without a network"
-                )
-            }
-
-            Outcome.REFUSED -> {
-                ShizukuSettings.setPersistAdbPortRefusedBuild(Build.FINGERPRINT)
-                Diag.info(
-                    AppConstants.TAG,
-                    "Start without Wi-Fi: the platform refused $KEY; this build will not be asked " +
-                        "again, and a start here needs Wi-Fi"
-                )
-            }
-
-            // A command that did not run, or a read-back that failed, says nothing about the
-            // platform: not remembering it here lets a later start try again.
-            Outcome.UNKNOWN -> Diag.warn(
-                AppConstants.TAG,
-                "Start without Wi-Fi: could not confirm $KEY; a later start will try again"
-            )
-
-            Outcome.UNAVAILABLE -> Unit
-        }
-    }
 }
 
 /**

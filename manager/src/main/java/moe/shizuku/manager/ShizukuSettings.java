@@ -79,6 +79,9 @@ public class ShizukuSettings {
         public static final String KEY_MANUALLY_STOPPED = "manually_stopped";
         public static final String KEY_LAST_ADB_TRANSPORT = "last_adb_transport";
 
+        /** Whether this app's ADB key is paired with the device. */
+        public static final String KEY_ADB_PAIRED = "adb_paired";
+
         /** The port a start last reached adbd on, whatever kind of port it was. */
         public static final String KEY_LAST_ADB_PORT = "last_adb_port";
 
@@ -87,7 +90,13 @@ public class ShizukuSettings {
         public static final String KEY_START_METHOD = "start_method";
         public static final String KEY_RUNNING_START_METHOD = "running_start_method";
         public static final String KEY_WAIT_FOR_WIFI = "wait_for_wifi";
+
+        /** Whether a Root start with no root may fall back to an ADB start. */
+        public static final String KEY_ADB_FALLBACK = "adb_fallback";
         public static final String KEY_FORCE_WIRELESS_DEBUGGING = "force_wireless_debugging";
+
+        /** How many attempts the current no-network start has made, carried across workers. */
+        public static final String KEY_FORCED_START_ATTEMPTS = "forced_start_attempts";
         public static final String KEY_PERSIST_ADB_PORT = "persist_adb_port";
 
         /** Whether the persistent ADB port was written by the no-network fallback, not by the user. */
@@ -219,19 +228,24 @@ public class ShizukuSettings {
     }
 
     @StartMethod
-    public static int getStartMethod() {
+    public static synchronized int getStartMethod() {
         SharedPreferences prefs = getPreferences();
         if (prefs.contains(Keys.KEY_START_METHOD)) {
-            int method = prefs.getInt(Keys.KEY_START_METHOD, StartMethod.WIRELESS);
+            int stored = prefs.getInt(Keys.KEY_START_METHOD, StartMethod.WIRELESS);
+            int method = stored == StartMethod.WIRELESS_NO_NETWORK ? StartMethod.WIRELESS : stored;
             // Wireless debugging is Android 11 and newer. A setting carried over from a newer
             // device, or stored before this check existed, would otherwise send every start to
             // a method this Android version cannot run. Android never becomes older, so the
             // stored choice can be moved to USB for good.
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R
-                    && (method == StartMethod.WIRELESS
-                    || method == StartMethod.WIRELESS_NO_NETWORK)) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R && method == StartMethod.WIRELESS) {
                 method = StartMethod.USB;
-                prefs.edit().putInt(Keys.KEY_START_METHOD, method).apply();
+            }
+            if (method != stored) {
+                SharedPreferences.Editor editor = prefs.edit().putInt(Keys.KEY_START_METHOD, method);
+                if (method == StartMethod.WIRELESS && !prefs.contains(Keys.KEY_FORCE_WIRELESS_DEBUGGING)) {
+                    editor.putBoolean(Keys.KEY_FORCE_WIRELESS_DEBUGGING, true);
+                }
+                editor.apply();
             }
             return method;
         }
@@ -253,7 +267,7 @@ public class ShizukuSettings {
         return method;
     }
 
-    public static void setStartMethod(@StartMethod int method) {
+    public static synchronized void setStartMethod(@StartMethod int method) {
         getPreferences().edit().putInt(Keys.KEY_START_METHOD, method).apply();
     }
 
@@ -486,6 +500,19 @@ public class ShizukuSettings {
         getPreferences().edit().putInt(Keys.KEY_LAST_ADB_TRANSPORT, transport).apply();
     }
 
+    /** Whether the device trusts this app's ADB key. */
+    public static boolean getAdbPaired() {
+        SharedPreferences prefs = getPreferences();
+        if (prefs.contains(Keys.KEY_ADB_PAIRED)) {
+            return prefs.getBoolean(Keys.KEY_ADB_PAIRED, false);
+        }
+        return getLastAdbTransport() == ADB_TRANSPORT_TLS;
+    }
+
+    public static void setAdbPaired(boolean paired) {
+        getPreferences().edit().putBoolean(Keys.KEY_ADB_PAIRED, paired).apply();
+    }
+
     /**
      * The port the last start reached adbd on, or -1 when no start has recorded one.
      *
@@ -526,6 +553,20 @@ public class ShizukuSettings {
         getPreferences().edit().putBoolean(Keys.KEY_WAIT_FOR_WIFI, enable).apply();
     }
 
+    /** Whether a Root start with no root shell may fall back to wireless or USB debugging. */
+    public static boolean getAdbFallback() {
+        return getPreferences().getBoolean(Keys.KEY_ADB_FALLBACK, false);
+    }
+
+    public static void setAdbFallback(boolean enable) {
+        getPreferences().edit().putBoolean(Keys.KEY_ADB_FALLBACK, enable).apply();
+    }
+
+    public static boolean startsWithoutWifi(@StartMethod int method) {
+        return method == StartMethod.WIRELESS_NO_NETWORK
+                || (method == StartMethod.WIRELESS && getForceWirelessDebugging());
+    }
+
     /**
      * Keep wireless debugging on without a Wi-Fi network by asking for it over and over,
      * the way the Settings toggle cannot be asked while offline.
@@ -541,6 +582,15 @@ public class ShizukuSettings {
 
     public static void setForceWirelessDebugging(boolean enable) {
         getPreferences().edit().putBoolean(Keys.KEY_FORCE_WIRELESS_DEBUGGING, enable).apply();
+    }
+
+    /** How many attempts the current no-network start has made, carried across workers. */
+    public static int getForcedStartAttempts() {
+        return getPreferences().getInt(Keys.KEY_FORCED_START_ATTEMPTS, 0);
+    }
+
+    public static void setForcedStartAttempts(int attempts) {
+        getPreferences().edit().putInt(Keys.KEY_FORCED_START_ATTEMPTS, attempts).apply();
     }
 
     /**

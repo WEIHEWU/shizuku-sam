@@ -1,11 +1,14 @@
 package moe.shizuku.manager.maxhz
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -73,6 +76,7 @@ val LocalBackdrop = compositionLocalOf<LayerBackdrop?> { null }
 fun BackdropProvider(
     modifier: Modifier = Modifier,
     overlay: (@Composable BoxScope.() -> Unit)? = null,
+    contentKey: Any? = Unit,
     content: @Composable () -> Unit
 ) {
     if (overlay == null) {
@@ -82,7 +86,8 @@ fun BackdropProvider(
         return
     }
     val backdrop = rememberLayerBackdrop(blurRadius = 0.dp)
-    val themeKey = ThemeState.version
+    val themeVersion = ThemeState.version
+    val themeKey = remember(themeVersion, contentKey) { Pair(themeVersion, contentKey) }
     PublishBackdrop(backdrop, contentKey = themeKey)
     CompositionLocalProvider(LocalBackdrop provides backdrop) {
         Box(modifier = modifier.fillMaxSize()) {
@@ -95,6 +100,41 @@ fun BackdropProvider(
             }
             overlay.invoke(this)
         }
+    }
+}
+
+/**
+ * 静态环境光晕（零动画、零离屏层）：为液态玻璃折射提供柔和的色彩底光。
+ * 纯黑夜间主题直接跳过。
+ */
+@Composable
+fun AmbientGlassAura(
+    isDark: Boolean,
+    isBlackNightTheme: Boolean,
+    primaryColor: Color,
+    modifier: Modifier = Modifier
+) {
+    if (isBlackNightTheme) return
+    val primaryAlpha = if (isDark) 0.16f else 0.12f
+    val secondary = if (isDark) Color(0xFF6366F1) else Color(0xFF38BDF8)
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+        drawRect(
+            Brush.radialGradient(
+                colors = listOf(primaryColor.copy(alpha = primaryAlpha), Color.Transparent),
+                center = Offset(w * 0.15f, h * 0.08f),
+                radius = w * 0.75f
+            )
+        )
+        drawRect(
+            Brush.radialGradient(
+                colors = listOf(secondary.copy(alpha = 0.10f), Color.Transparent),
+                center = Offset(w * 0.95f, h * 0.72f),
+                radius = w * 0.8f
+            )
+        )
     }
 }
 

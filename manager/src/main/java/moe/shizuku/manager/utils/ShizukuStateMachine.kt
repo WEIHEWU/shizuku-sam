@@ -51,9 +51,15 @@ object ShizukuStateMachine {
     fun get(): State = state.get()
 
     private fun transition(transform: (State) -> State) {
-        val oldState = state.getAndUpdate(transform)
-        val newState = transform(oldState)
-        if(oldState != newState) {
+        var oldState: State
+        var newState: State
+        while (true) {
+            oldState = state.get()
+            newState = transform(oldState)
+            if (oldState == newState) return
+            if (state.compareAndSet(oldState, newState)) break
+        }
+        run {
             // Every transition, into the log the phone can read: "why did Shizuku stop" is
             // usually answered by the sequence of these rather than by any one line.
             val stamp = if (newState == State.STARTING || newState == State.RUNNING) BootTimeline.suffix() else ""

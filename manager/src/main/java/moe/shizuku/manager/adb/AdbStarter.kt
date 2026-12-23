@@ -30,6 +30,7 @@ import moe.shizuku.manager.start.WirelessPortLog
 import moe.shizuku.manager.start.classifyConnectFailure
 import moe.shizuku.manager.start.decideAfterConnectFailure
 import moe.shizuku.manager.start.writeGlobalSetting
+import moe.shizuku.manager.receiver.ShizukuReceiverStarter
 import moe.shizuku.manager.starter.Starter
 import moe.shizuku.manager.utils.EnvironmentUtils
 import moe.shizuku.manager.utils.ShizukuStateMachine
@@ -56,9 +57,19 @@ private fun Throwable.isCertificateUnknown(): Boolean {
  * failed after it cannot: the server may be coming up, and a second start over it is the one that
  * kills it.
  */
-class StartProgress {
+class StartProgress(val generation: Long = 0L) {
     @Volatile
     var starterSent = false
+        private set
+
+    internal fun markStarterSent() {
+        starterSent = true
+        if (generation > 0L) ShizukuReceiverStarter.onAdbStarterSent(generation)
+    }
+
+    internal fun markServerPid(pid: Int) {
+        if (generation > 0L) ShizukuReceiverStarter.onAdbServerPid(generation, pid)
+    }
 }
 
 object AdbStarter {
@@ -78,18 +89,26 @@ object AdbStarter {
         log: ((String) -> Unit)? = null,
         openTcpPort: Boolean = false,
         progress: StartProgress? = null,
-        connectAttempts: Int = CONNECT_ATTEMPTS
+        connectAttempts: Int = CONNECT_ATTEMPTS,
+        generation: Long = 0L
     ) {
+        val track = progress ?: StartProgress(generation)
         suspend fun AdbClient.runCommand(cmd: String) {
             if (log != null) {
-                command(cmd) { log.invoke(String(it)) }
+                val lines = StarterLineBuffer(onPid = track::markServerPid) {}
+                command(cmd) {
+                    val text = String(it)
+                    log.invoke(text)
+                    lines.append(text)
+                }
+                lines.flush()
                 return
             }
             // A start with no screen has nowhere to show the starter's output, which used to
             // discard the only account of what it found and whether it killed a server. The
             // lines that say so go to the log instead; they arrive in chunks, so they are
             // collected up to the newline.
-            val lines = StarterLineBuffer { Diag.info(TAG, "Starter: $it") }
+            val lines = StarterLineBuffer(onPid = track::markServerPid) { Diag.info(TAG, "Starter: $it") }
             command(cmd) { lines.append(String(it)) }
             lines.flush()
         }
@@ -170,7 +189,7 @@ object AdbStarter {
                 // A start replaced while it connected must not go on to run its starter: the
                 // replacement runs one of its own, and the second one kills the first's server.
                 currentCoroutineContext().ensureActive()
-                progress?.starterSent = true
+                track.markStarterSent()
                 client.runCommand("shell:${Starter.internalCommand}")
             }
 
@@ -179,24 +198,10 @@ object AdbStarter {
             ShizukuSettings.setLastAdbTransport(
                 if (viaTcp) ShizukuSettings.ADB_TRANSPORT_TCP else ShizukuSettings.ADB_TRANSPORT_TLS
             )
-            // The auto-disable setting was only honored on a deliberate stop. A start after a
-            // reboot never stops anything, so it never ran there. Once the server has been sent
-            // over the classic port, wireless debugging is no longer carrying the start; honor
-            // the setting here too. The no-network experiment is excluded for the same reason
-            // the stop path excludes it: it needs the toggle to survive.
-            if (viaTcp && ShizukuSettings.getAutoDisableWirelessDebugging() &&
-                !ShizukuSettings.getForceWirelessDebugging()
-            ) {
-                val disabled = context.writeGlobalSetting("adb_wifi_enabled", 0)
-                Diag.info(
-                    TAG,
-                    if (disabled) {
-                        "Disabled wireless debugging after the TCP start"
-                    } else {
-                        "Could not disable wireless debugging after the TCP start"
-                    }
-                )
-            }
+            // Do not turn wireless debugging off after a TCP start here. The master switch is for
+            // stopping Shizuku; the opt-in after-start switch is what turns wireless debugging off
+            // after a start. Doing it on every TCP start took down other apps' wireless ADB
+            // sessions while Shizuku itself stayed running.
             // And the port itself: a wireless one is random per boot, so this is the only thing that
             // lets the next start reach adbd without searching for it.
             ShizukuSettings.setLastAdbPort(activePort)
@@ -616,9 +621,17 @@ object AdbStarter {
     private suspend fun AdbClient.connectForPairing() {
         try {
             connect()
+            // A TLS handshake that finished used this app's key and the device accepted it.
+            // Every wireless connection goes through here, so this keeps the pairing record
+            // right on an install that was made before the record existed.
+            if (usesTls) ShizukuSettings.setAdbPaired(true)
         } catch (e: Exception) {
             if (e is AdbPairingRequiredException) throw e
             if (e is SSLException || e.isCertificateUnknown()) {
+                // The device named this key as one it does not trust, which is what an
+                // unpairing answers with. A handshake that failed for another reason is not
+                // this, and must not turn the Pair button on.
+                if (e.isCertificateUnknown()) ShizukuSettings.setAdbPaired(false)
                 // Expected whenever the device doesn't trust our key, and the UI turns it
                 // into the pairing flow so log one line, not a stack trace, which reads
                 // like a crash of its own.
@@ -651,6 +664,7 @@ object AdbStarter {
                     // retry only produces a dead-socket error that hides the real reason.
                     e is AdbPairingRequiredException
                 ) throw e
+                client.close()
                 delayTime += 1000
             }
         }

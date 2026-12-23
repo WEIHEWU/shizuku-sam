@@ -4,14 +4,23 @@ import android.content.Context
 import android.content.Intent
 import moe.shizuku.manager.start.stopShizuku
 
-class ManualStopReceiver : AuthenticatedReceiver() {
-    override fun onAuthenticated(context: Context, intent: Intent) {
-        // The runtime package: see [ManualStartReceiver] for why the build-time one is wrong here.
-        val applicationId = context.packageName
-        if (intent.action != "${applicationId}.STOP") return
+private const val CANONICAL_STOP_ACTION = "moe.shizuku.privileged.api.STOP"
 
-        // The same stop a tile or a widget makes: the rules about the watchdog and the queued
-        // start live in one place, so a stop from outside the app cannot mean something else.
-        stopShizuku(context)
+class ManualStopReceiver : AuthenticatedReceiver() {
+
+    companion object {
+        internal fun isStopAction(context: Context, action: String?): Boolean {
+            val applicationId = context.packageName
+            return action == "$applicationId.STOP" || action == CANONICAL_STOP_ACTION
+        }
+
+        internal fun stop(context: Context) {
+            stopShizuku(context)
+        }
+    }
+
+    override fun onAuthenticated(context: Context, intent: Intent) {
+        if (!isStopAction(context, intent.action)) return
+        stop(context)
     }
 }

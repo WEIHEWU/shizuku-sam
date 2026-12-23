@@ -45,6 +45,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import moe.shizuku.manager.R
 import moe.shizuku.manager.authorization.AuthorizationManager
+import moe.shizuku.manager.maxhz.AmbientGlassAura
 import moe.shizuku.manager.maxhz.AppRulesScreen
 import moe.shizuku.manager.maxhz.BackdropProvider
 import moe.shizuku.manager.maxhz.GLASS_DOCK_CLEARANCE_DP
@@ -204,6 +205,7 @@ private fun MainTabs(pagerState: PagerState) {
 
     BackdropProvider(
         modifier = Modifier.fillMaxSize(),
+        contentKey = pagerState.settledPage,
         overlay = {
             Box(
                 modifier = Modifier.fillMaxSize(),
@@ -225,6 +227,13 @@ private fun MainTabs(pagerState: PagerState) {
             }
         }
     ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+        AmbientGlassAura(
+            isDark = effectiveDark,
+            isBlackNightTheme = isAmoled,
+            primaryColor = primaryColor,
+            modifier = Modifier.fillMaxSize()
+        )
         CenteredContent {
             HorizontalPager(
                 state = pagerState,
@@ -242,6 +251,7 @@ private fun MainTabs(pagerState: PagerState) {
                     4 -> SettingsScreen(bottomPadding = bottomPadding)
                 }
             }
+        }
         }
     }
 
